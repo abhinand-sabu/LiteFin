@@ -13,6 +13,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
@@ -25,14 +30,14 @@ import kotlinx.coroutines.*
 
 private enum class Group(val title: String, val icon: ImageVector) {
     Account("Server & account", Icons.Default.AccountCircle),
-    Look("Appearance", Icons.Default.Edit),
+    Look("Appearance", lineIcon("Palette", "M12 2 A10 10 0 1 0 12 22 Q15 22 14 19 Q12 16 16 16 H18 Q22 16 22 12 A10 10 0 0 0 12 2 M7 9 H8 M11 6 H12 M16 8 H17 M6 14 H7")),
     Browse("Home & libraries", Icons.Default.Home),
     Video("Playback", Icons.Default.PlayArrow),
-    Gestures("Controls & gestures", Icons.Default.Phone),
-    Online("Online subtitles", Icons.Default.Search),
-    Audio("Audio", Icons.Default.Notifications),
+    Gestures("Controls & gestures", lineIcon("Touch", "M8 13 V5 Q10 1 12 5 V12 L18 13 Q21 14 20 17 L18 22 H9 L3 14 Q3 11 6 13 L8 15 M4 8 Q2 1 10 1 Q17 1 16 8")),
+    Online("Online subtitles", lineIcon("Online captions", "M2 11 Q3 5 8 6 Q13 -2 19 7 Q24 8 22 13 M4 12 H20 V22 H4 Z M10 15 H8 V19 H10 M16 15 H14 V19 H16")),
+    Audio("Audio", lineIcon("Sound", "M2 10 H6 L11 5 V19 L6 14 H2 Z M15 9 Q18 12 15 15 M18 5 Q25 12 18 19")),
     Text("Subtitles", Icons.Default.Create),
-    Storage("Artwork & storage", Icons.Default.Settings)
+    Storage("Artwork & storage", lineIcon("Storage", "M3 5 H10 L12 8 H21 V20 H3 Z M3 11 H21 M14 16 H18"))
 }
 
 private fun Group.matches(query: String): Boolean {
@@ -52,16 +57,20 @@ private fun Group.matches(query: String): Boolean {
 
 @Composable
 private fun GroupIcon(group: Group) {
-    Box(Modifier.size(42.dp).background(accent.copy(alpha = .12f), RoundedCornerShape(14.dp)), Alignment.Center) {
-        if (group == Group.Text) Text("CC", color = accent, fontWeight = FontWeight.Bold)
-        else Icon(group.icon, null, tint = accent)
+    val tint = when (group) {
+        Group.Audio, Group.Gestures, Group.Video -> Color(0xFFFFAD8A)
+        Group.Text, Group.Online -> Color(0xFF70DCCA)
+        else -> accent
+    }
+    Box(Modifier.size(38.dp).background(tint.copy(alpha = .12f), RoundedCornerShape(12.dp)), Alignment.Center) {
+        if (group == Group.Text) Text("CC", color = tint, fontWeight = FontWeight.Bold)
+        else Icon(group.icon, null, Modifier.size(22.dp), tint = tint)
     }
 }
 
 @Composable
 private fun Block(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer,
-        RoundedCornerShape(20.dp)).padding(vertical = 4.dp), content = content)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(vertical = 4.dp), content = content)
 }
 
 @Composable
@@ -83,48 +92,74 @@ fun SettingsHome(api: Jellyfin, model: SessionModel, open: (String) -> Unit, bac
     val p = LocalPreferences.current
     var reset by remember { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    fun closeSearch() {
+        searching = false
+        query = ""
+    }
+    androidx.activity.compose.BackHandler(searching) { closeSearch() }
     Column(safe) {
-        Header("Settings", back)
+        Header("Settings", { if (searching) closeSearch() else back() }) {
+            IconButton({ if (searching) closeSearch() else searching = true }) {
+                if (searching) Icon(Icons.Default.Close, "Close search")
+                else Icon(Icons.Default.Search, "Search settings")
+            }
+        }
+        androidx.compose.animation.AnimatedVisibility(searching) {
+            val focus = remember { FocusRequester() }
+            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(16.dp, 8.dp).focusRequester(focus),
+                singleLine = true, shape = RoundedCornerShape(18.dp), placeholder = { Text("Search settings") },
+                leadingIcon = { Icon(Icons.Default.Search, null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(Icons.Default.Clear, "Clear") }
+                })
+            LaunchedEffect(Unit) { focus.requestFocus() }
+        }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) content@{
             @Composable fun Link(group: Group, subtitle: String) {
-                Row(Modifier.fillMaxWidth().clickable { open(group.name) }.padding(14.dp, 13.dp),
+                Row(Modifier.fillMaxWidth().clickable { open(group.name) }.padding(14.dp, 10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
                     GroupIcon(group)
                     Box(Modifier.weight(1f)) { RowText(group.title, subtitle) }
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = muted)
                 }
             }
-            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(bottom = 14.dp),
-                singleLine = true, shape = RoundedCornerShape(18.dp), placeholder = { Text("Search settings") },
-                leadingIcon = { Icon(Icons.Default.Search, null) },
-                trailingIcon = {
-                    if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(Icons.Default.Clear, "Clear") }
-                })
+            @Composable fun RowScope.Shortcut(group: Group, summary: String, tint: Color) {
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
+                    .background(Brush.linearGradient(listOf(tint.copy(.22f), MaterialTheme.colorScheme.surfaceContainer)))
+                    .clickable { open(group.name) }.padding(16.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Icon(group.icon, null, tint = tint)
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = muted)
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Text(group.title, fontWeight = FontWeight.SemiBold)
+                    Text(summary, fontSize = 12.sp, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
             if (query.isNotBlank()) {
                 val matches = Group.entries.filter { it.matches(query) }
                 if (matches.isEmpty()) Notice("No settings found")
                 else Block { matches.forEach { Link(it, "") } }
                 return@content
             }
-            Block { Link(Group.Account, api.base) }
-            Label("Your library")
-            Block {
-                Link(Group.Look, "${if (p.oled) "OLED black" else "Charcoal"} · ${p.accent.name}")
-                Link(Group.Browse, "${p.columns} posters per row · ${p.browsing.label}")
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Shortcut(Group.Look, "${if (p.oled) "OLED" else "Charcoal"} · ${p.accent.name}", accent)
+                Shortcut(Group.Video, "${p.quality.title} · ${p.speed}×", Color(0xFFFFAD8A))
             }
-            Label("Player")
+            Label("Watching")
             Block {
-                Link(Group.Video, "${p.playback.label} · ${p.quality.title} · ${p.speed}×")
                 Link(Group.Gestures, "${p.step}s skip · ${p.timeout}s timeout")
                 Link(Group.Audio, "${p.audio.label} · ${p.volume}% volume")
-            }
-            Label("Captions")
-            Block {
                 Link(Group.Text, "${p.captions.label} · ${p.subtitle.label}")
                 Link(Group.Online, "${p.searchLanguage.label} · ${p.online.label}")
             }
-            Label("Device")
-            Block { Link(Group.Storage, "${p.artwork.label} · Downloads and cache") }
+            Label("Library & device")
+            Block {
+                Link(Group.Browse, "${p.columns} posters per row · ${p.browsing.label}")
+                Link(Group.Storage, "${p.artwork.label} · Downloads and cache")
+                Link(Group.Account, api.base)
+            }
             TextButton({ reset = true }, Modifier.align(Alignment.CenterHorizontally).padding(vertical = 12.dp)) {
                 Text("Restore default settings")
             }
@@ -319,9 +354,9 @@ fun SettingsPage(name: String, api: Jellyfin, model: SessionModel, back: () -> U
                         }
                     }
                     Label("How it works")
-                    Text("Streaming search uses providers configured on your Jellyfin server and requires subtitle permissions. Providers may receive details about the video. Files are used only for the current playback.",
+                    Text("Streaming search uses providers configured on your Jellyfin server and requires subtitle permissions. Providers may receive details about the video. LiteFin remembers the last successful subtitle for up to 40 videos on this device. Select Off or a local track to forget it.",
                         Modifier.padding(8.dp), color = muted)
-                    Text("In the player, tap CC and choose Find online to replace a poor track or try another language.",
+                    Text("In the player, tap CC and choose Download subtitles to replace a poor track or try another language.",
                         Modifier.padding(8.dp), color = muted)
                 }
                 Group.Audio -> {

@@ -43,6 +43,8 @@ internal class Controls(val prefs: Preferences, item: Item, val local: Boolean =
     var quality by mutableStateOf(prefs.startingQuality(item))
     var audio by mutableStateOf(item.streams.find { it.Type == "Audio" && prefs.audio.matches(it.Language) }?.Index)
     var volume by mutableFloatStateOf(prefs.volume / 100f)
+    var castOpen by mutableStateOf(false)
+    var remaining by mutableStateOf(false)
     var speeding by mutableStateOf(false)
     var speed by mutableFloatStateOf(prefs.speed)
     var zoom by mutableStateOf(prefs.zoom)
@@ -167,16 +169,28 @@ private fun NativeTracks(player: Player, tracks: Tracks, type: Int, controls: Co
 
 @Composable
 private fun SyncOptions(title: String, value: Int, change: (Int) -> Unit) {
-    Section(title)
-    listOf(-5000, -2000, -1000, -500, -250, 0, 250, 500, 1000, 2000, 5000).forEach { ms ->
-        Choice(if (ms == 0) "0 s" else "${ms / 1000f} s", value == ms) { change(ms) }
+    Ruler(title, value, -5000..5000, 10, change)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+        TextButton({ change((value - 10).coerceAtLeast(-5000)) }) { Text("−10 ms") }
+        TextButton({ change(0) }) { Text("Reset") }
+        TextButton({ change((value + 10).coerceAtMost(5000)) }) { Text("+10 ms") }
     }
+
 }
 
 @Composable
 internal fun MenuContent(c: Controls, player: Player, tracks: Tracks, item: Item,
                          switch: (Quality, Int?) -> Unit) {
     val online = c.online
+    if (c.panel == Panel.Text) {
+        TextButton({
+            c.panel = Panel.Online
+            if (online.results.isEmpty() && !online.busy) online.search(online.language)
+        }, Modifier.fillMaxWidth()) {
+            Text("Download subtitles · ${online.language.label}")
+        }
+        if (online.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
         when (c.panel) {
             Panel.Audio -> {
@@ -198,13 +212,6 @@ internal fun MenuContent(c: Controls, player: Player, tracks: Tracks, item: Item
                 }
             }
             Panel.Text -> {
-                TextButton({
-                    c.panel = Panel.Online
-                    if (online.results.isEmpty() && !online.busy) online.search(online.language)
-                }, Modifier.fillMaxWidth()) {
-                    Text("Find online · ${online.language.label}")
-                }
-                if (online.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 online.active?.let { Choice(it.Name ?: "Online track", true) { c.panel = Panel.Online } }
                 Section("Tracks")
                 NativeTracks(player, tracks, C.TRACK_TYPE_TEXT, c)
@@ -219,9 +226,7 @@ internal fun MenuContent(c: Controls, player: Player, tracks: Tracks, item: Item
                 }
                 if (c.text != null && (c.loading || c.textError))
                     Text(if (c.loading) "Loading…" else "Track unavailable", Modifier.padding(12.dp))
-                Section("Subtitle size · ${(100 * c.size).toInt()}%")
-                Slider(c.size, { c.size = it }, Modifier.padding(horizontal = 12.dp),
-                    valueRange = .75f..2f, steps = 4)
+                Ruler("Subtitle size", (100 * c.size).toInt(), 75..200) { c.size = it / 100f }
                 if (available.isNotEmpty() || online.active != null) {
                     SyncOptions("Subtitle sync", c.offset) { delay ->
                         if (c.text == null && online.active == null) {
@@ -237,8 +242,7 @@ internal fun MenuContent(c: Controls, player: Player, tracks: Tracks, item: Item
                 Section("Appearance")
                 Choice("Yellow text", c.yellow) { c.yellow = !c.yellow }
                 Choice("Dark background", c.background) { c.background = !c.background }
-                Text("Height", Modifier.padding(horizontal = 12.dp))
-                Slider(c.bottom, { c.bottom = it }, Modifier.padding(horizontal = 12.dp), valueRange = .02f.. .45f)
+                Ruler("Height", (100 * c.bottom).toInt(), 2..45) { c.bottom = it / 100f }
             }
             Panel.Online -> {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

@@ -34,6 +34,7 @@ import java.util.*
 
 private enum class Symbol(val label: String, val path: String, val fill: Boolean = false) {
     Close("Close","M6 6L18 18M6 18L18 6"),
+    Cast("Cast to TV","M2 8V4H22V20H14M2 12A8 8 0 0 1 10 20M2 16A4 4 0 0 1 6 20M2 20H2.2"),
     Pip("Picture in picture","M2 4H22V20H2ZM12 8H19V13H12ZM12 10.5H19"),
     Fit("Zoom to fill","M2 4H22V20H2ZM6 12V16H10M14 8H18V12"),
     List("Episodes","M3 6H4M8 6H21M3 12H4M8 12H21M3 18H4M8 18H21"),
@@ -138,6 +139,7 @@ internal fun HeaderControls(item: Item, c: Controls, compact: Boolean, captionsA
             Text(line, fontSize = 13.sp, lineHeight = 21.sp, color = Color.LightGray,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        if (!c.local) Tool(Symbol.Cast) { c.castOpen = true }
         if (remember(activity) { activity.packageManager.hasSystemFeature("android.software.picture_in_picture") }) {
             Tool(Symbol.Pip) {
                 val params = PictureInPictureParams.Builder().setAspectRatio(Rational(16,9)).build()
@@ -279,8 +281,11 @@ internal fun Timeline(current: Long, duration: Long, c: Controls, wide: Boolean,
                 Spacer(Modifier.weight(1f))
                 if (c.prefs.endsAt) Text("Ends at $clock   ", color = Color.LightGray, fontSize = 11.sp)
             }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(time(duration), fontSize = 13.sp)
+            Column(Modifier.widthIn(min = 64.dp).heightIn(min = 44.dp)
+                .clickable(enabled = duration > 0, onClickLabel = if (c.remaining) "Show duration" else "Show remaining time") {
+                    c.remaining = !c.remaining
+                }, horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.Center) {
+                Text(if (c.remaining) "−" + time(duration - position) else time(duration), fontSize = 13.sp)
                 if (c.prefs.endsAt && wide) Text("Ends at $clock", color = Color.LightGray, fontSize = 11.sp)
             }
         }

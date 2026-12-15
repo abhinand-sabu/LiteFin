@@ -10,6 +10,14 @@ import java.security.GeneralSecurityException
 import java.time.Instant
 
 class OfflineTest {
+    @Test fun recoveredEpisodesHaveStableLocalIds() {
+        val item = dev.litefin.data.download.recoveredItem("Show · S03E05 · The Red Ponies.ts", "uri")
+        assertEquals("S03E05", item.code)
+        assertEquals("The Red Ponies", item.Name)
+        assertTrue(item.Id.startsWith("local-"))
+        assertEquals(item.Id, dev.litefin.data.download.recoveredItem("Another.mp4", "uri").Id)
+    }
+
     @Test fun tokenIsRandomizedAuthenticatedAndBoundToAccountAndHosts() {
         val cipher = TokenCipher(AesGcmJce(ByteArray(32)))
         val s = Session("https://one", "https://two", "u", "test-secret")

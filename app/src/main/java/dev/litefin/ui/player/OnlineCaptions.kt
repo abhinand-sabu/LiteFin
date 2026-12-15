@@ -37,7 +37,8 @@ internal class OnlineCaptions(
     private val item: Item,
     private val player: Player,
     private val controls: Controls,
-    private val provider: DirectSubs
+    private val provider: DirectSubs,
+    private val cache: CaptionCache
 ) {
     var language by mutableStateOf(controls.prefs.searchLanguage)
         private set
@@ -55,7 +56,22 @@ internal class OnlineCaptions(
     private var automatic = true
     private var direct = false
 
+    var restored by mutableStateOf(false)
+        private set
+
+    suspend fun restore() {
+        if (controls.prefs.captions != Captions.Off) {
+            val saved = withContext(Dispatchers.IO) { cache.read() }
+            if (saved != null && automatic) {
+                automatic = false
+                applyTrack(saved.first, saved.second)
+            }
+        }
+        restored = true
+    }
+
     fun useLocal() {
+        scope.launch(Dispatchers.IO) { cache.forget() }
         automatic = false
         job?.cancel()
         busy = false
@@ -124,7 +140,12 @@ internal class OnlineCaptions(
         val bytes = if (direct) provider.fetch(track) else api.subtitleFile(track)
         val parsed = withContext(Dispatchers.Default) { parseRemote(track, bytes) }
         currentCoroutineContext().ensureActive()
-        // Keep the previous track visible until the replacement is usable.
+        val success = withContext(Dispatchers.IO) { runCatching { cache.save(track, bytes) }.isSuccess }
+        applyTrack(track, parsed)
+        if (!success) status = "Playing subtitles, but unable to save them."
+    }
+
+    private fun applyTrack(track: RemoteSubtitle, parsed: Subtitle) {
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
         controls.text = null

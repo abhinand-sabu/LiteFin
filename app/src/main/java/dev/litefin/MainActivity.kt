@@ -10,11 +10,12 @@ import androidx.compose.ui.platform.LocalContext
 import dev.litefin.data.prefs.*
 import androidx.compose.ui.Alignment
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
 import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -36,7 +37,7 @@ class LiteFin : Application(), ImageLoaderFactory {
         .respectCacheHeaders(false).crossfade(false).build()
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     // Some devices dispatch landscape insets to Compose as immersive mode ends.
     // Remember only a portrait measurement and take the maximum in the layout.
     var portraitTop by mutableIntStateOf(0)
@@ -126,8 +127,33 @@ private fun App(session: SessionModel) {
             }
         }
         val back: () -> Unit = { nav.popBackStack() }
-        NavHost(nav, "home", Modifier.fillMaxSize(), enterTransition = { EnterTransition.None },
-            exitTransition = { ExitTransition.None }) {
+        // Keep the underlying screen painted until the page above it is opaque.
+        // Player navigation owns the orientation switch and must not overlap another screen.
+        fun browsing(from: String?, to: String?) =
+            from != null && to != null && listOf(from, to).none {
+                it.startsWith("play/") || it.startsWith("offline/")
+            }
+        NavHost(nav, "home", Modifier.fillMaxSize(),
+            enterTransition = {
+                if (browsing(initialState.destination.route, targetState.destination.route))
+                    fadeIn(tween(220)) + slideInHorizontally(tween(265)) { it / 10 }
+                else EnterTransition.None
+            },
+            exitTransition = {
+                if (browsing(initialState.destination.route, targetState.destination.route))
+                    slideOutHorizontally(tween(265)) { -it / 18 }
+                else ExitTransition.None
+            },
+            popEnterTransition = {
+                if (browsing(initialState.destination.route, targetState.destination.route))
+                    slideInHorizontally(tween(235)) { -it / 18 }
+                else EnterTransition.None
+            },
+            popExitTransition = {
+                if (browsing(initialState.destination.route, targetState.destination.route))
+                    fadeOut(tween(205)) + slideOutHorizontally(tween(235)) { it / 10 }
+                else ExitTransition.None
+            }) {
             composable("home") {
                 if (session.offline) DownloadsScreen(api, null, local, { activity.finish() }, session)
                 else HomeScreen(api, revision, open, { nav.navigate("library/$it") },
@@ -139,10 +165,7 @@ private fun App(session: SessionModel) {
                 var current by rememberSaveable { mutableStateOf(it.arguments!!.getString("id")!!) }
                 key(current) { PlayerScreen(api, current, back, { current = it }, { revision++ }, true) }
             }
-            composable("settings",
-                enterTransition = { fadeIn(androidx.compose.animation.core.tween(110)) },
-                popExitTransition = { fadeOut(androidx.compose.animation.core.tween(90)) }
-            ) {
+            composable("settings") {
                 SettingsHome(api, session, { nav.navigate("settings/$it") }, back)
             }
             composable("settings/{group}") {

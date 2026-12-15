@@ -10,6 +10,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlayerTest {
+    @Test fun castingUsesCompatibleVideoAndKeepsQualityLimits() {
+        assertEquals(Quality.FullHD, castQuality(Quality.Original))
+        assertEquals(Quality.HD, castQuality(Quality.HD))
+        assertEquals(Quality.Low, castQuality(Quality.Low))
+    }
+
     @Test fun main10ConversionPreservesFullHd() {
         val video = Stream("Video", 0, Codec = "hevc", Profile = "Main 10", Height = 1080)
         assertTrue(needsMain10(video))

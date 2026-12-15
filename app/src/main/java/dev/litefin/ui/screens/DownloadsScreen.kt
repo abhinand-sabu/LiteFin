@@ -6,6 +6,10 @@ import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,12 +58,15 @@ private fun Panel(content: @Composable ColumnScope.() -> Unit) {
         .padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp), content = content)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DownloadsScreen(api: Jellyfin, selected: String?, play: (String) -> Unit, back: () -> Unit,
                     offline: SessionModel? = null) {
     val context = LocalContext.current
     val catalog = remember(api) { Downloads(context.applicationContext, api.account) }
-    val files by catalog.files.collectAsState(emptyList())
+    val saved by catalog.files.collectAsState(initial = null)
+    val files = saved.orEmpty()
+    var settings by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val jobs by catalog.jobs.collectAsState(emptyMap())
     val folder by catalog.folder.collectAsState(null)
     var message by remember { mutableStateOf<String?>(null) }
@@ -73,8 +80,17 @@ fun DownloadsScreen(api: Jellyfin, selected: String?, play: (String) -> Unit, ba
             catch (_: Exception) { message = "Can’t access this folder. Check the card and folder permissions." }
         }
     }
+    var scanning by remember { mutableStateOf(false) }
+    fun scan(uri: Uri, choose: Boolean) = perform {
+        scanning = true
+        try {
+            if (choose) catalog.choose(uri)
+            val count = catalog.scan(uri, api)
+            message = when (count) { 0 -> "Folder up to date"; 1 -> "Added 1 video"; else -> "Added $count videos" }
+        } finally { scanning = false }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) perform { catalog.choose(uri) }
+        if (uri != null) scan(uri, true)
     }
     val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     fun enqueue(id: String, title: String, mode: DownloadMode, options: Options = Options()) {
@@ -85,7 +101,9 @@ fun DownloadsScreen(api: Jellyfin, selected: String?, play: (String) -> Unit, ba
         catalog.enqueue(id, title, destination, mode, options)
     }
     Column(safe) {
-        Header("Downloads", back)
+        Header("Downloads", back) {
+            IconButton({ settings = true }) { Icon(Icons.Default.Settings, "Download settings") }
+        }
         LazyColumn(contentPadding = PaddingValues(16.dp)) {
             if (offline != null) item {
                 Panel {
@@ -97,18 +115,11 @@ fun DownloadsScreen(api: Jellyfin, selected: String?, play: (String) -> Unit, ba
                     }
                 }
             }
-            item {
-                Panel {
-                    Text("Save location", fontWeight = FontWeight.Bold)
-                    Text(folder?.let(::folderName) ?: "Choose a folder on internal storage or your SD card.",
-                        color = muted, fontSize = 14.sp)
-                    OutlinedButton({ picker.launch(folder?.let(Uri::parse)) }) {
-                        Text(if (folder == null) "Choose folder" else "Change folder")
-                    }
-                    Text("Files stay in the selected folder after sign-out. Changing folders affects new downloads.",
-                        color = muted, fontSize = 12.sp, lineHeight = 17.sp)
-                }
-                message?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(8.dp)) }
+            if (folder == null && saved != null) item {
+                OutlinedButton({ settings = true }) { Text("Choose download folder") }
+            }
+            if (!settings && message != null) item {
+                Text(message.orEmpty(), Modifier.padding(vertical = 8.dp), color = muted)
             }
             if (selected != null && selected !in jobs && files.none { it.item.Id == selected }) item {
                 Panel {
@@ -206,23 +217,37 @@ fun DownloadsScreen(api: Jellyfin, selected: String?, play: (String) -> Unit, ba
             }
             item {
                 Text("On this device", fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 12.dp))
-                if (files.isEmpty()) Text("Download a movie or episode from its details page.", color = muted)
+                if (saved != null && files.isEmpty()) Text("Download a movie or episode from its details page.", color = muted)
             }
             items(files.sortedByDescending { it.item.Id == selected }, key = { it.item.Id }) { file ->
+                DownloadCard(api, file, { play(file.item.Id) }, { confirm = file })
+            }
+        }
+    }
+    if (settings) {
+        ModalBottomSheet(onDismissRequest = { settings = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text("Download settings", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 18.dp))
                 Panel {
-                    Text(file.item.fileTitle(), fontWeight = FontWeight.Bold)
-                    file.audioLabel?.let { Text(it, color = muted) }
-                    if (file.subtitles.isNotEmpty()) Text("${file.subtitles.size} saved subtitle tracks", color = muted)
-                    if (file.missing > 0) Text("${file.missing} subtitle tracks unavailable", color = MaterialTheme.colorScheme.error)
-                    Text(if (file.converted) "H.264 · AAC" else "Original", color = accent, fontSize = 13.sp)
-                    Text("${Formatter.formatFileSize(context, file.bytes)} · ${folderName(file.folder)}",
-                        fontSize = 13.sp, color = muted)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Button({ play(file.item.Id) }) { Text("Play offline") }
-                        Spacer(Modifier.weight(1f))
-                        TextButton({ confirm = file }) { Text("Remove") }
+                    Text("Save location", fontWeight = FontWeight.Bold)
+                    Text(folder?.let(::folderName) ?: "Choose a folder on internal storage or your SD card.",
+                        color = muted, fontSize = 14.sp)
+                    Row {
+                        TextButton({ picker.launch(folder?.let(Uri::parse)) }, enabled = !scanning) {
+                            Text(if (folder == null) "Choose folder" else "Change folder")
+                        }
+                        folder?.let { path ->
+                            TextButton({ scan(Uri.parse(path), false) }, enabled = !scanning) { Text("Rescan") }
+                        }
                     }
+                    if (scanning) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text(message ?: "Selecting a folder imports its videos. Files remain after sign-out.", color = muted, fontSize = 12.sp)
                 }
+                if (files.isNotEmpty()) Text(
+                    "Saved videos · ${Formatter.formatFileSize(context, files.sumOf { it.bytes })}",
+                    color = muted, modifier = Modifier.padding(bottom = 16.dp))
             }
         }
     }

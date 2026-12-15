@@ -11,8 +11,8 @@ android {
         applicationId = "dev.litefin"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "2.1.0"
+        versionCode = 13
+        versionName = "2.3.0"
         if (providers.gradleProperty("arm64Only").isPresent) ndk.abiFilters.add("arm64-v8a")
     }
     buildTypes {
@@ -36,6 +36,8 @@ android {
 }
 
 dependencies {
+    implementation("com.google.android.gms:play-services-cast-framework:22.0.0")
+    implementation("androidx.mediarouter:mediarouter:1.7.0")
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("com.google.crypto.tink:tink-android:1.18.0")
     implementation(platform("androidx.compose:compose-bom:2025.05.01"))

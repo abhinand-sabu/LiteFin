@@ -156,7 +156,8 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
             .build()
     }
     val scope = rememberCoroutineScope()
-    val online = remember(player) { OnlineCaptions(scope, api, item, player, c, DirectSubs(context.applicationContext, api.account)).also { c.online = it } }
+    val online = remember(player) { OnlineCaptions(scope, api, item, player, c, DirectSubs(context.applicationContext, api.account),
+        CaptionCache(context.filesDir, api.account, item.Id)).also { c.online = it } }
     var episodes by remember { mutableStateOf(listOf(item)) }
     var audioSession by remember { mutableIntStateOf(player.audioSessionId) }
     DisposableEffect(audioSession, c.boost) {
@@ -196,8 +197,9 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
     var lastGood by remember { mutableStateOf<Quality?>(null) }
     var started by remember { mutableStateOf(false) }
 
+    var remote by remember { mutableStateOf(false) }
     fun report(path: String) {
-        if (started) api.report(path, item.Id, playId, player.currentPosition, !player.playWhenReady,
+        if (!remote && started && !item.Id.startsWith("local-")) api.report(path, item.Id, playId, player.currentPosition, !player.playWhenReady,
             c.quality != Quality.Original, item.sourceId, localUri != null)
     }
     fun switch(quality: Quality, audio: Int?) {
@@ -319,8 +321,9 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
         }
     }
 
-    LaunchedEffect(tracks, c.textError, started) {
-        if (started && localUri == null) online.consider(tracks, c.textError)
+    LaunchedEffect(online) { online.restore() }
+    LaunchedEffect(tracks, c.textError, started, online.restored) {
+        if (online.restored && started && localUri == null) online.consider(tracks, c.textError)
     }
     var hot by remember { mutableStateOf(false) }
     var thermalAttempted by remember { mutableStateOf(false) }
@@ -418,6 +421,30 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
         }
     }
 
+    if (c.castOpen && localUri == null) {
+        CastDialog(api, item, player, c, duration,
+            connected = {
+                report("/Stopped")
+                remote = true
+                started = false
+                player.stop()
+            },
+            close = { resumeAt ->
+                c.castOpen = false
+                visible = true
+                if (remote) {
+                    playId = UUID.randomUUID().toString()
+                    remote = false
+                    val url = if (c.quality == Quality.Original) api.stream(item.Id, item.sourceId)
+                        else api.hls(item, c.quality, playId, c.audio)
+                    player.setMediaItem(MediaItem.fromUri(url), resumeAt)
+                    player.prepare()
+                    player.pause()
+                    changed()
+                }
+            })
+    }
+
     val previous = remember(episodes, item.Id) {
         episodes.getOrNull(episodes.indexOfFirst { it.Id == item.Id } - 1)
     }
@@ -448,11 +475,11 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
         if (loading) Box(Modifier.fillMaxSize().background(Color.Black))
         if (!activity.pip) {
             Box(Modifier.fillMaxSize().playerGestures(c,player,activity.window,
-                toggle = { visible = !visible },
+                hide = { visible = false }, toggle = { visible = !visible },
                 skip = { delta -> seek(player.currentPosition + delta); visible = true }))
         }
         val animate = prefs.animateControls
-        androidx.compose.animation.AnimatedVisibility(
+        if (!c.speeding) androidx.compose.animation.AnimatedVisibility(
             visible = controlsVisible,
             enter = if (animate) fadeIn(tween(135)) + slideInVertically(tween(135)) { it / 60 } else EnterTransition.None,
             exit = if (animate) fadeOut(tween(105)) else ExitTransition.None

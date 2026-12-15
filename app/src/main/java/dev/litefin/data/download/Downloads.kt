@@ -51,6 +51,56 @@ class Downloads(private val context: Context, val account: String) {
             android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         context.downloadStore.edit { it[folderKey] = uri.toString() }
     }
+    suspend fun scan(tree: Uri, api: Jellyfin): Int = withContext(Dispatchers.IO) {
+        val children = Docs.buildChildDocumentsUriUsingTree(tree, Docs.getTreeDocumentId(tree))
+        val columns = arrayOf(Docs.Document.COLUMN_DOCUMENT_ID, Docs.Document.COLUMN_DISPLAY_NAME,
+            Docs.Document.COLUMN_SIZE)
+        val snapshot = context.downloadStore.data.first().asMap()
+        val partial = snapshot.filterKeys { it.name.startsWith("partial.") }.values.toSet()
+        val previous = snapshot.filterKeys { it.name.startsWith("file.") }.values.mapNotNull {
+            runCatching { Json.decodeFromString<Download>(it as String) }.getOrNull()
+        }.associateBy { it.uri }
+        val existing = files.first().mapTo(hashSetOf()) { it.uri }
+        val pending = mutableListOf<Download>()
+        val cursor = context.contentResolver.query(children, columns, null, null, null) ?: throw IOException()
+        cursor.use {
+            while (it.moveToNext()) {
+                ensureActive()
+                val uri = Docs.buildDocumentUriUsingTree(tree, it.getString(0)).toString()
+                val name = it.getString(1) ?: continue
+                val bytes = it.getLong(2)
+                val ext = name.substringAfterLast('.').lowercase()
+                if (uri in partial || uri in existing || bytes <= 0 ||
+                    ext !in setOf("mkv","mp4","m4v","ts","webm","avi","mov","mpeg","mpg","m2ts")) continue
+                val old = previous[uri]?.takeIf { entry -> entry.bytes == bytes }
+                val item = recoveredItem(name, uri)
+                pending += Download(item, uri, bytes, tree.toString(), ext == "ts" && old?.converted == true)
+            }
+        }
+        var added = 0
+        for (file in pending) {
+            ensureActive()
+            val old = previous[file.uri]?.takeIf { it.bytes == file.bytes }
+            // A different URL can point to the same server. Check access before linking progress.
+            val match = if (old == null || old.item.Id.startsWith("local-")) null else try {
+                withTimeoutOrNull(1800) { api.detail(old.item.Id) }?.takeIf {
+                    it.Id == old.item.Id && it.fileTitle() == old.item.fileTitle()
+                }
+            } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            val entry = if (match != null && old != null) old.copy(item = old.item.copy(UserData = match.UserData),
+                subtitles = emptyList(), missing = 0) else file
+            context.downloadStore.edit { data ->
+                if (data[key(entry.item.Id)] == null && data.asMap().none { (k,v) ->
+                    k.name.startsWith("partial.") && v == entry.uri
+                }) {
+                    data[key(entry.item.Id)] = Json.encodeToString(entry)
+                    added++
+                }
+            }
+        }
+        added
+    }
+
     suspend fun find(id: String) = context.downloadStore.data.first()[key(id)]?.let { Json.decodeFromString<Download>(it) }
     suspend fun save(file: Download, partial: androidx.datastore.preferences.core.Preferences.Key<String>) {
         context.downloadStore.edit {
@@ -221,4 +271,16 @@ class DownloadWorker(private val ctx: Context, params: WorkerParameters) : Corou
             }
         }
     }
+}
+
+internal fun recoveredItem(name: String, uri: String): Item {
+    val id = "local-" + java.util.UUID.nameUUIDFromBytes(uri.toByteArray())
+    val title = name.substringBeforeLast('.')
+    val episode = Regex("""(.+?) · S(\d+)E(\d+) · (.+)""").matchEntire(title)
+    val ext = name.substringAfterLast('.')
+    if (episode == null) return Item(Id = id, Name = title, Type = "Movie", Container = ext)
+    val (series, season, number, part) = episode.destructured
+    return Item(Id = id, Name = part, Type = "Episode", SeriesName = series,
+        SeriesId = "local-" + java.util.UUID.nameUUIDFromBytes(series.toByteArray()), SeasonId = season,
+        ParentIndexNumber = season.toIntOrNull(), IndexNumber = number.toIntOrNull(), Container = ext)
 }

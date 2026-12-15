@@ -1,7 +1,10 @@
 package dev.litefin.ui.screens
 
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.ui.semantics.*
 import dev.litefin.data.download.Downloads
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -32,34 +35,67 @@ import dev.litefin.data.prefs.*
 import dev.litefin.data.api.*
 import kotlinx.coroutines.delay
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(api: Jellyfin, revision: Int, open: (Item) -> Unit, library: (String) -> Unit,
                search: () -> Unit, settings: () -> Unit, downloads: () -> Unit) {
     val prefs = LocalPreferences.current
     var manualRefresh by rememberSaveable { mutableIntStateOf(0) }
+    val homeState = viewModel<ContentModel<Home>>(key = "home")
+    val recent = viewModel<ContentModel<List<Item>>>(key = "recent")
+    var pulling by remember { mutableStateOf(false) }
+    fun refresh(): Boolean {
+        if (pulling || homeState.loading) return false
+        pulling = true
+        manualRefresh++
+        return true
+    }
+    LaunchedEffect(pulling) {
+        if (pulling) {
+            delay(350)
+            snapshotFlow { !homeState.loading && !recent.loading }.first { it }
+            pulling = false
+        }
+    }
     Column(safe) {
         Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp, 8.dp, 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Brand()
             Spacer(Modifier.weight(1f))
             DownloadButton(downloads)
-            IconButton({ manualRefresh++ }) { Icon(Icons.Default.Refresh, "Refresh") }
             IconButton(search) { Icon(Icons.Default.Search, "Search") }
             IconButton(settings) { Icon(Icons.Default.Settings, "Settings") }
         }
         Load("home", Triple(revision + manualRefresh, prefs.resumeRow, prefs.nextRow),
             { api.home(prefs.resumeRow, prefs.nextRow) }) { home ->
-            LazyColumn {
-                fun LazyListScope.libraries() = item("libraries") {
-                    Shelf(api, "My Libraries", home.libraries) { library(it.Id) }
+            PullToRefreshBox(isRefreshing = pulling, onRefresh = { refresh() },
+                modifier = Modifier.fillMaxSize().semantics {
+                    customActions = listOf(CustomAccessibilityAction("Refresh Home", ::refresh))
+                }) {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    fun LazyListScope.libraries() = item("libraries") {
+                        LibraryNav(home.libraries, library)
+                    }
+                    if (prefs.librariesFirst) libraries()
+                    if (prefs.resumeRow) item("resume") {
+                        Shelf(api, "Continue Watching", home.resume, continueRow = true, open = open)
+                    }
+                    if (prefs.nextRow && (!prefs.hideEmpty || home.next.isNotEmpty()))
+                        item("next") { Shelf(api, "Next Up", home.next, open = open) }
+                    if (!prefs.librariesFirst) libraries()
+                    item("latest") {
+                        Load("recent", revision to manualRefresh, { api.latest() }) { latest ->
+                            if (latest.isEmpty()) return@Load
+                            Text("Recently Added", Modifier.padding(16.dp, 8.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            LazyRow(contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(latest, key = { it.Id }) { title ->
+                                    Column(Modifier.width(116.dp)) { Tile(api, title, false, open) }
+                                }
+                            }
+                        }
+                    }
                 }
-                if (prefs.librariesFirst) libraries()
-                if (prefs.resumeRow) item("resume") {
-                    Shelf(api, "Continue Watching", home.resume, continueRow = true, open = open)
-                }
-                if (prefs.nextRow && (!prefs.hideEmpty || home.next.isNotEmpty()))
-                    item("next") { Shelf(api, "Next Up", home.next, open = open) }
-                if (!prefs.librariesFirst) libraries()
             }
         }
     }
@@ -67,12 +103,12 @@ fun HomeScreen(api: Jellyfin, revision: Int, open: (Item) -> Unit, library: (Str
 
 @Composable
 private fun Shelf(api: Jellyfin, title: String, list: List<Item>, continueRow: Boolean = false, open: (Item) -> Unit) {
-    Text(title, Modifier.padding(16.dp, 12.dp), fontWeight = FontWeight.Bold, fontSize = 20.sp)
+    Text(title, Modifier.padding(16.dp, 8.dp), fontWeight = FontWeight.Bold, fontSize = 20.sp)
     if (list.isEmpty()) Notice("Nothing here yet")
     val width = if (continueRow && list.size > 1)
         ((androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 44) / 2).coerceIn(132, 204)
     else 204
-    LazyRow(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 14.dp),
+    LazyRow(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         items(list, key = { it.Id }) {
             Column(Modifier.width(width.dp)) {
@@ -92,14 +128,28 @@ fun SearchScreen(api: Jellyfin, open: (Item) -> Unit, back: () -> Unit) {
             singleLine = true, placeholder = { Text("Movies, series and episodes") },
             leadingIcon = { Icon(Icons.Default.Search, null) }, shape = RoundedCornerShape(16.dp))
         val term = query.trim()
-        Load("search", term, {
-            if (term.isEmpty()) emptyList() else {
-                delay(350)
+        val model = viewModel<ContentModel<List<Item>>>(key = "search")
+        fun search(force: Boolean = false) = model.load(term, force, retain = term.isNotBlank()) {
+            if (term.isBlank()) emptyList() else {
+                delay(300)
                 api.search(term)
             }
-        }) { results ->
-            if (term.isNotEmpty() && results.isEmpty()) Notice("No results")
-            key(term) { Posters(api, results, open) }
+        }
+        LaunchedEffect(term) { search() }
+        Box(Modifier.height(4.dp).fillMaxWidth()) {
+            androidx.compose.animation.AnimatedVisibility(model.loading && term.isNotBlank(),
+                enter = androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.fadeOut()) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+        }
+        if (term.isNotBlank()) {
+            val results = model.value.orEmpty()
+            val error = model.error
+            when {
+                error != null -> Notice(error) { search(true) }
+                results.isNotEmpty() -> Posters(api, results, open)
+                !model.loading && model.value != null -> Notice("No results")
+            }
         }
     }
 }
@@ -134,7 +184,9 @@ fun LibraryScreen(api: Jellyfin, id: String, open: (Item) -> Unit, back: () -> U
 private fun Posters(api: Jellyfin, list: List<Item>, open: (Item) -> Unit, footer: @Composable () -> Unit = {}) {
     LazyVerticalGrid(GridCells.Fixed(LocalPreferences.current.columns), contentPadding = PaddingValues(14.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        items(list, key = { it.Id }) { Tile(api, it, false, open) }
+        items(list, key = { it.Id }) {
+            Box(Modifier.animateItem(placementSpec = null)) { Tile(api, it, false, open) }
+        }
         item(span = { GridItemSpan(maxLineSpan) }) { footer() }
     }
 }

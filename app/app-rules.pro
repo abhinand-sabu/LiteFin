@@ -8,3 +8,5 @@
 -keep class * extends androidx.work.ListenableWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
+
+-keep class dev.litefin.ui.player.CastProvider { public <init>(); }

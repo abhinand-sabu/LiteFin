@@ -44,7 +44,7 @@ val safe: Modifier
         val bars = WindowInsets.safeDrawing.union(WindowInsets.systemBarsIgnoringVisibility)
         val top = (LocalContext.current as? dev.litefin.MainActivity)?.portraitTop ?: 0
         val insets = if (portrait) bars.union(WindowInsets(top = top)) else bars
-        return Modifier.fillMaxSize().windowInsetsPadding(
+        return Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).windowInsetsPadding(
             if (portrait) insets.only(WindowInsetsSides.Vertical) else insets
         )
     }
@@ -107,10 +107,11 @@ fun Brand() {
 }
 
 @Composable
-fun Header(title: String, back: () -> Unit) {
+fun Header(title: String, back: () -> Unit, action: @Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().height(58.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-        Text(title, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        action()
     }
 }
 
@@ -125,7 +126,7 @@ fun Notice(message: String, retry: (() -> Unit)? = null) {
 @Composable
 fun <T : Any> Load(name: String, key: Any, fetch: suspend () -> T, content: @Composable (T) -> Unit) {
     val model = viewModel<ContentModel<T>>(key = name)
-    LaunchedEffect(key) { model.load(key, retain = name == "home" || name == "detail", fetch = fetch) }
+    LaunchedEffect(key) { model.load(key, retain = name == "home" || name == "detail" || name == "recent", fetch = fetch) }
     val error = model.error
     val value = model.value
     when {

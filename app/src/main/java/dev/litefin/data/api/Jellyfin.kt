@@ -89,6 +89,8 @@ class Jellyfin(val base: String, private val device: String, private val session
         catch (_: Exception) { emptyList() }
     }.orEmpty()
 
+    suspend fun latest() = optionalItems("Users/$uid/Items?Recursive=true&IncludeItemTypes=Series,Movie&SortBy=DateCreated&SortOrder=Descending&Limit=12").distinctBy { it.Id }
+
     suspend fun home(showResume: Boolean = true, showNext: Boolean = true) = coroutineScope {
         withTimeoutOrNull(1500) { pendingStop?.await() }
         val resume = async { if (!showResume) emptyList() else items("Users/$uid/Items/Resume?Limit=12&MediaTypes=Video") }

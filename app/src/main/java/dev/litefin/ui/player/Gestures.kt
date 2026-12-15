@@ -17,8 +17,9 @@ internal fun gestureLevel(current: Float, dy: Float, height: Int, range: Int, br
 
 @Composable
 internal fun Modifier.playerGestures(
-    c: Controls, player: Player, window: Window, toggle: () -> Unit, skip: (Long) -> Unit
+    c: Controls, player: Player, window: Window, hide: () -> Unit, toggle: () -> Unit, skip: (Long) -> Unit
 ): Modifier {
+    val view = androidx.compose.ui.platform.LocalView.current
     val currentToggle by rememberUpdatedState(toggle)
     val currentSkip by rememberUpdatedState(skip)
     LaunchedEffect(c.adjusting, c.indicator) {
@@ -43,6 +44,10 @@ internal fun Modifier.playerGestures(
                 val hold = if (c.prefs.holdToSpeed && player.isPlaying) launch {
                     delay(minOf(300L, viewConfiguration.longPressTimeoutMillis))
                     if (player.isPlaying && c.panel == null) {
+                        tap?.cancel()
+                        hide()
+                        view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS,
+                            android.view.HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING)
                         c.speeding = true
                         player.setPlaybackParameters(PlaybackParameters(c.prefs.holdSpeed, 1f))
                     }

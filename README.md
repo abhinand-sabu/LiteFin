@@ -70,23 +70,23 @@ Tap an empty part of the video to show or hide controls, even while paused. Swip
 
 ## Online subtitles
 
-LiteFin asks the signed-in Jellyfin server to search its configured subtitle providers. The server needs a working subtitle provider and the account must have subtitle access. Providers can receive video metadata. LiteFin keeps Jellyfin credentials separate from provider credentials. It previews selected files in memory and does not write to the shared library.
+LiteFin asks the signed-in Jellyfin server to search its configured subtitle providers. The server needs a working subtitle provider and the account must have subtitle access. Providers can receive video metadata. LiteFin keeps Jellyfin credentials separate from provider credentials. LiteFin privately caches the last working track for up to 40 videos, scoped by account and video. Selecting Off or a local track clears that choice.
 
 ### Set up Open Subtitles
 
 1. In Jellyfin Web as an administrator, open Dashboard → Plugins → Catalog and install **Open Subtitles**. Restart Jellyfin if prompted.
 2. Open the installed plugin, enter your [OpenSubtitles.com](https://www.opensubtitles.com/) account details and save. See [Jellyfin’s plugin guide](https://jellyfin.org/docs/general/server/plugins/open-subtitles/).
-3. Check that your Jellyfin user can manage subtitles. In LiteFin, select a language under Settings → Online subtitles and test **CC → Find online** during playback.
+3. Check that your Jellyfin user can manage subtitles. In LiteFin, select a language under Settings → Online subtitles and test **CC → Download subtitles** during playback.
 
 ### Search without a Jellyfin connection
 
-Before going offline, open Settings → Online subtitles → Direct OpenSubtitles. Enter your [OpenSubtitles API key](https://www.opensubtitles.com/en/consumers) and OpenSubtitles account details. LiteFin encrypts these on the device and clears them on disconnect or sign-out. For downloaded videos, CC → Find online can now send title and episode details directly to OpenSubtitles over the internet. Results use title matching, so exact-hash-only automatic selection can require a manual choice. Streaming and subtitle selection at download time still use Jellyfin.
+Before going offline, open Settings → Online subtitles → Direct OpenSubtitles. Enter your [OpenSubtitles API key](https://www.opensubtitles.com/en/consumers) and OpenSubtitles account details. LiteFin encrypts these on the device and clears them on disconnect or sign-out. For downloaded videos, CC → Download subtitles can now send title and episode details directly to OpenSubtitles over the internet. Results use title matching, so exact-hash-only automatic selection can require a manual choice. Streaming and subtitle selection at download time still use Jellyfin.
 
 ### Automatic search
 
 The default is automatic search when the requested language is missing or a server track fails to load. Set a language in Settings → Online subtitles. With no explicit language, any available text track counts as a match and searches default to English. Turning captions off disables automatic requests. Choose Manual search only to require a tap, or Prefer online tracks to try a replacement even when a local track exists.
 
-Use CC → Find online to pick a different result or language. A working subtitle stays visible until the new file parses. Automatic selection prioritizes hash matches, skips forced-only files and excludes flagged translations by default. Manual selection can override those filters. Supported previews include SRT, WebVTT and SSA/ASS up to 4 MiB. No automatic check can judge dialogue accuracy or detect every timing mismatch.
+Use CC → Download subtitles to pick a different result or language. A working subtitle stays visible until the new file parses. Automatic selection prioritizes hash matches, skips forced-only files and excludes flagged translations by default. Manual selection can override those filters. Supported previews include SRT, WebVTT and SSA/ASS up to 4 MiB. No automatic check can judge dialogue accuracy or detect every timing mismatch.
 
 ## Limitations
 
@@ -102,7 +102,16 @@ LiteFin uses Media3 with NextLib's FFmpeg extension for devices whose platform d
 
 For a smaller ARM64 build, use `./gradlew assembleOptimized -Parm64Only`. The ABI-specific APK is in app/build/outputs/apk/optimized.
 
+## Chromecast
+
+Open a streamed movie or episode and tap the Cast icon beside the player title. Select a trusted display on the same Wi-Fi network. The phone needs Google Play services and the display needs a route to Jellyfin. The display receives a media URL containing your Jellyfin session token. Use HTTPS where possible and only cast to trusted receivers.
+
+The Google Default Media Receiver plays an H.264/AAC HLS stream. Original quality requests up to 1080p for compatibility. Lower quality limits are respected. Jellyfin needs video transcoding enabled. Use the phone to pause, play, skip 10 seconds or stop casting. Stopping returns to the paused video on your phone. Local downloads and phone-rendered subtitles are unavailable on the receiver.
+
 ## Offline downloads
+
+Open the gear in Downloads to manage storage. Choosing a folder or tapping Rescan imports supported videos directly inside that folder. Unmatched files play locally without reporting watch history to Jellyfin. Download thumbnails come from local video frames. Hold for fast playback gives one haptic pulse when enabled by Android. Audio and subtitle timing controls support 10 ms adjustments.
+
 
 Open a movie or a season and tap Download beside a title. Choose a writable folder with Android’s folder picker. For a removable SD card, select the card in the picker’s navigation menu and choose or create a subfolder. Android may restrict storage roots and the Downloads root. Use the arrow on Home or Settings → Artwork & storage to manage downloads and change the folder for future files.
 
