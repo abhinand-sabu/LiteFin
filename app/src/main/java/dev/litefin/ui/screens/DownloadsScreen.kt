@@ -20,6 +20,8 @@ import androidx.compose.ui.unit.*
 import androidx.work.WorkInfo
 import dev.litefin.data.api.*
 import dev.litefin.data.download.*
+import dev.litefin.data.prefs.*
+import dev.litefin.ui.player.textTracks
 import kotlinx.coroutines.*
 
 @Composable
@@ -75,12 +77,12 @@ fun DownloadsScreen(api: Jellyfin, selected: String?, play: (String) -> Unit, ba
         if (uri != null) perform { catalog.choose(uri) }
     }
     val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-    fun enqueue(id: String, title: String, mode: DownloadMode) {
+    fun enqueue(id: String, title: String, mode: DownloadMode, options: Options = Options()) {
         val destination = folder ?: return
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
             notify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-        catalog.enqueue(id, title, destination, mode)
+        catalog.enqueue(id, title, destination, mode, options)
     }
     Column(safe) {
         Header("Downloads", back)
@@ -128,14 +130,54 @@ fun DownloadsScreen(api: Jellyfin, selected: String?, play: (String) -> Unit, ba
                             }
                         }
                         val target = mode.quality(video)
-                        Text(if (target == Quality.Original) "Original file · Keeps embedded audio and subtitles"
-                            else "Jellyfin converts to H.264 up to ${target.height}p · One AAC audio track · No subtitle tracks",
-                            color = muted, fontSize = 14.sp)
-                        Button({ enqueue(video.Id, video.fileTitle(), mode) }, enabled = folder != null) { Text("Download") }
+                        val prefs = LocalPreferences.current
+                        val converted = target != Quality.Original
+                        val audio = video.streams.filter { it.Type == "Audio" }
+                        val tracks = video.textTracks().filter { converted || it.IsExternal == true }
+                        var selectedAudio by remember(video) { mutableStateOf(audio.find { prefs.audio.matches(it.Language) }?.Index ?: audio.firstOrNull()?.Index) }
+                        var selectedTexts by remember(video, converted) { mutableStateOf(
+                            listOfNotNull(tracks.firstOrNull { prefs.searchLanguage.matches(it.Language) }?.Index)) }
+                        var languages by remember(video) { mutableStateOf(emptyList<String>()) }
+                        var showLanguages by remember { mutableStateOf(false) }
+                        val size = video.estimate(target)?.let { Formatter.formatFileSize(context, it) }
+                        Text(if (converted) "Up to ${target.height}p · H.264 · %.1f Mbps".format(video.downloadRate(target)/1000000f)
+                            else "Original · All embedded tracks", color = muted, fontSize = 14.sp)
+                        Text(if (size == null) "Size unavailable" else if (converted) "Estimated size · $size" else "File size · $size", color = accent)
+                        if (converted && audio.isNotEmpty()) {
+                            Text("Audio", fontWeight = FontWeight.Bold)
+                            audio.forEach { track ->
+                                TextButton({ selectedAudio = track.Index }) {
+                                    RadioButton(selectedAudio == track.Index, null)
+                                    Text("  ${track.label}")
+                                }
+                            }
+                        }
+                        Text("Save subtitles", fontWeight = FontWeight.Bold)
+                        tracks.forEach { track ->
+                            TextButton({
+                                selectedTexts = if (track.Index in selectedTexts) selectedTexts - track.Index else selectedTexts + track.Index
+                            }) {
+                                Checkbox(track.Index in selectedTexts, null)
+                                Text("  ${track.label}")
+                            }
+                        }
+                        TextButton({ showLanguages = !showLanguages }) { Text("Online languages · ${languages.size} selected") }
+                        if (showLanguages) Language.entries.filter { it.code != null }.forEach { lang ->
+                            val code = requireNotNull(lang.code)
+                            TextButton({ languages = if (code in languages) languages - code else languages + code }) {
+                                Checkbox(code in languages, null)
+                                Text("  ${lang.label}")
+                            }
+                        }
+                        Text("Selected subtitles are saved separately in LiteFin. Online matches depend on provider availability.",
+                            color = muted, fontSize = 12.sp, lineHeight = 16.sp)
+                        Button({ enqueue(video.Id, video.fileTitle(), mode,
+                            Options(if (converted) selectedAudio else null, selectedTexts, languages)) }, enabled = folder != null) { Text("Download") }
                     }
                 }
             }
             val transfers = jobs.values.filter { job -> files.none { it.item.Id == job.tagValue("item:") } }
+                .sortedByDescending { it.tagValue("item:") == selected }
             items(transfers, key = { it.id.toString() }) { job ->
                 Panel {
                     val title = job.tagValue("title:")
@@ -144,7 +186,8 @@ fun DownloadsScreen(api: Jellyfin, selected: String?, play: (String) -> Unit, ba
                     Text(mode.label, color = muted, fontSize = 13.sp)
                     if (job.state == WorkInfo.State.FAILED) {
                         Text(job.outputData.getString("reason") ?: "Download interrupted", color = muted)
-                        TextButton({ enqueue(job.tagValue("item:"), title, mode) }, enabled = folder != null) { Text("Retry") }
+                        TextButton({ enqueue(job.tagValue("item:"), title, mode,
+                            job.outputData.getString("options")?.let { kotlinx.serialization.json.Json.decodeFromString<Options>(it) } ?: Options()) }, enabled = folder != null) { Text("Retry") }
                     } else {
                         val percent = job.progress.getInt("percent", -1)
                         val size = Formatter.formatFileSize(context, job.progress.getLong("bytes", 0))
@@ -168,6 +211,9 @@ fun DownloadsScreen(api: Jellyfin, selected: String?, play: (String) -> Unit, ba
             items(files.sortedByDescending { it.item.Id == selected }, key = { it.item.Id }) { file ->
                 Panel {
                     Text(file.item.fileTitle(), fontWeight = FontWeight.Bold)
+                    file.audioLabel?.let { Text(it, color = muted) }
+                    if (file.subtitles.isNotEmpty()) Text("${file.subtitles.size} saved subtitle tracks", color = muted)
+                    if (file.missing > 0) Text("${file.missing} subtitle tracks unavailable", color = MaterialTheme.colorScheme.error)
                     Text(if (file.converted) "H.264 · AAC" else "Original", color = accent, fontSize = 13.sp)
                     Text("${Formatter.formatFileSize(context, file.bytes)} · ${folderName(file.folder)}",
                         fontSize = 13.sp, color = muted)

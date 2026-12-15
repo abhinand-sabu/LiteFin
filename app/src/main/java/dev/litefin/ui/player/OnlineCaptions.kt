@@ -22,7 +22,7 @@ internal fun Preferences.autoCandidates(results: List<RemoteSubtitle>) = results
     it.Forced != true && (!exactOnly || it.IsHashMatch == true) && (allowTranslated || !it.translated)
 }.take(2)
 
-private fun parseRemote(track: RemoteSubtitle, bytes: ByteArray): Subtitle {
+internal fun parseRemote(track: RemoteSubtitle, bytes: ByteArray): Subtitle {
     val parser = when (track.normalizedFormat) {
         "subrip", "srt" -> SubripParser()
         "ssa", "ass" -> SsaParser()
@@ -36,7 +36,8 @@ internal class OnlineCaptions(
     private val api: Jellyfin,
     private val item: Item,
     private val player: Player,
-    private val controls: Controls
+    private val controls: Controls,
+    private val provider: DirectSubs
 ) {
     var language by mutableStateOf(controls.prefs.searchLanguage)
         private set
@@ -52,6 +53,7 @@ internal class OnlineCaptions(
         private set
     private var job: Job? = null
     private var automatic = true
+    private var direct = false
 
     fun useLocal() {
         automatic = false
@@ -81,7 +83,7 @@ internal class OnlineCaptions(
             catch (e: CancellationException) { throw e }
             catch (e: HttpError) {
                 status = when (e.status) {
-                    401, 403 -> "Jellyfin denied subtitle access. Check subtitle permissions."
+                    401, 403 -> if (direct) "Check OpenSubtitles sign-in and download quota." else "Jellyfin denied subtitle access. Check subtitle permissions."
                     429 -> "Provider limit reached. Try again later."
                     else -> "Subtitle request failed (HTTP ${e.status})."
                 }
@@ -95,8 +97,11 @@ internal class OnlineCaptions(
         results = emptyList()
         request("Searching for ${target.label} subtitles…") {
             val iso = Locale.forLanguageTag(requireNotNull(target.code)).isO3Language
-            results = api.findSubtitles(item.Id, iso)
+            direct = controls.local && provider.enabled()
+            results = if (direct) provider.search(item, requireNotNull(target.code))
+            else api.findSubtitles(item.Id, iso)
             status = if (results.isEmpty()) "No matches. Check that a subtitle provider is enabled in Jellyfin." else null
+            if (direct && results.isEmpty()) status = "No direct matches for this language."
             if (auto && results.isNotEmpty()) {
                 val candidates = controls.prefs.autoCandidates(results)
                 status = if (candidates.isEmpty()) "No automatic match. Choose a result below." else "Loading subtitles…"
@@ -116,7 +121,7 @@ internal class OnlineCaptions(
     fun select(track: RemoteSubtitle) = request("Loading subtitles…") { activate(track) }
 
     private suspend fun activate(track: RemoteSubtitle) {
-        val bytes = api.subtitleFile(track)
+        val bytes = if (direct) provider.fetch(track) else api.subtitleFile(track)
         val parsed = withContext(Dispatchers.Default) { parseRemote(track, bytes) }
         currentCoroutineContext().ensureActive()
         // Keep the previous track visible until the replacement is usable.

@@ -300,6 +300,7 @@ fun SettingsPage(name: String, api: Jellyfin, model: SessionModel, back: () -> U
                     }
                 }
                 Group.Online -> {
+                    DirectAccount(api)
                     Label("Subtitle providers")
                     Block {
                         Pick("Automatic search", p.online, OnlineMode.entries, { it.label }) { save(p.copy(online = it)) }
@@ -318,7 +319,7 @@ fun SettingsPage(name: String, api: Jellyfin, model: SessionModel, back: () -> U
                         }
                     }
                     Label("How it works")
-                    Text("Search uses providers configured on your Jellyfin server and requires subtitle permissions. Providers may receive details about the video. Files are used only for the current playback.",
+                    Text("Streaming search uses providers configured on your Jellyfin server and requires subtitle permissions. Providers may receive details about the video. Files are used only for the current playback.",
                         Modifier.padding(8.dp), color = muted)
                     Text("In the player, tap CC and choose Find online to replace a poor track or try another language.",
                         Modifier.padding(8.dp), color = muted)
@@ -403,6 +404,49 @@ private fun Storage(p: Preferences, save: (Preferences) -> Unit) {
                 try { loader.diskCache?.clear(); "0 MB" }
                 catch (_: java.io.IOException) { "Couldn’t clear cache" }
             }
+        }
+    }
+}
+
+@Composable
+private fun DirectAccount(api: Jellyfin) {
+    val context = LocalContext.current.applicationContext
+    val provider = remember(api) { DirectSubs(context, api.account) }
+    var enabled by remember { mutableStateOf(false) }
+    var edit by remember { mutableStateOf(false) }
+    var key by remember { mutableStateOf("") }
+    var user by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(provider) { enabled = provider.enabled() }
+    Label("Direct OpenSubtitles")
+    Block {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Search directly from downloaded videos with internet, even when Jellyfin is offline. OpenSubtitles receives the title and episode details. Your API key and login are encrypted on this device.", color = muted)
+            if (enabled) TextButton({ scope.launch { provider.clear(); enabled = false; status = "" } }) { Text("Disconnect OpenSubtitles") }
+            else if (!edit) TextButton({ edit = true }) { Text("Connect account") }
+            else {
+                val mask = androidx.compose.ui.text.input.PasswordVisualTransformation()
+                OutlinedTextField(key, { key = it }, label = { Text("Consumer API key") }, singleLine = true, visualTransformation = mask)
+                OutlinedTextField(user, { user = it }, label = { Text("OpenSubtitles username") }, singleLine = true)
+                OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true, visualTransformation = mask)
+                Button({
+                    busy = true
+                    scope.launch {
+                        try {
+                            provider.configure(ProviderLogin(key.trim(), user.trim(), password))
+                            password = ""; key = ""; user = ""; status = ""; enabled = true; edit = false
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { status = "Couldn’t connect. Check your API key, account and network." }
+                        finally { busy = false }
+                    }
+                }, enabled = !busy && key.isNotBlank() && user.isNotBlank() && password.isNotEmpty()) {
+                    Text(if (busy) "Checking…" else "Verify and save")
+                }
+            }
+            if (status.isNotEmpty()) Text(status)
         }
     }
 }

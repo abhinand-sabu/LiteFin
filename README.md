@@ -70,13 +70,17 @@ Tap an empty part of the video to show or hide controls, even while paused. Swip
 
 ## Online subtitles
 
-LiteFin asks the signed-in Jellyfin server to search its configured subtitle providers. The server needs a working subtitle provider and the account must have subtitle access. Providers can receive video metadata. LiteFin never sends credentials directly to a subtitle provider. It previews selected files in memory and does not write to the shared library.
+LiteFin asks the signed-in Jellyfin server to search its configured subtitle providers. The server needs a working subtitle provider and the account must have subtitle access. Providers can receive video metadata. LiteFin keeps Jellyfin credentials separate from provider credentials. It previews selected files in memory and does not write to the shared library.
 
 ### Set up Open Subtitles
 
 1. In Jellyfin Web as an administrator, open Dashboard → Plugins → Catalog and install **Open Subtitles**. Restart Jellyfin if prompted.
 2. Open the installed plugin, enter your [OpenSubtitles.com](https://www.opensubtitles.com/) account details and save. See [Jellyfin’s plugin guide](https://jellyfin.org/docs/general/server/plugins/open-subtitles/).
 3. Check that your Jellyfin user can manage subtitles. In LiteFin, select a language under Settings → Online subtitles and test **CC → Find online** during playback.
+
+### Search without a Jellyfin connection
+
+Before going offline, open Settings → Online subtitles → Direct OpenSubtitles. Enter your [OpenSubtitles API key](https://www.opensubtitles.com/en/consumers) and OpenSubtitles account details. LiteFin encrypts these on the device and clears them on disconnect or sign-out. For downloaded videos, CC → Find online can now send title and episode details directly to OpenSubtitles over the internet. Results use title matching, so exact-hash-only automatic selection can require a manual choice. Streaming and subtitle selection at download time still use Jellyfin.
 
 ### Automatic search
 
@@ -102,9 +106,10 @@ For a smaller ARM64 build, use `./gradlew assembleOptimized -Parm64Only`. The AB
 
 Open a movie or a season and tap Download beside a title. Choose a writable folder with Android’s folder picker. For a removable SD card, select the card in the picker’s navigation menu and choose or create a subfolder. Android may restrict storage roots and the Downloads root. Use the arrow on Home or Settings → Artwork & storage to manage downloads and change the folder for future files.
 
-- **Smart** keeps standard 8-bit H.264 video up to 1080p and requests server conversion for other formats, including HEVC Main 10. Jellyfin sends a standalone MPEG-TS file with H.264 video and a single AAC audio track. The server original stays unchanged. Converted files have no subtitle tracks.
+- **Smart** keeps standard 8-bit H.264 video up to 1080p and requests server conversion for other formats, including HEVC Main 10. Jellyfin sends a standalone MPEG-TS file with H.264 video and a single AAC audio track. The server original stays unchanged. Select one audio track for conversion. The size estimate includes audio and approximate transport overhead. Video targets range from 4–5 Mbps at 1080p, 2–3 Mbps at 720p and 1–1.5 Mbps at 480p. Conversion progress uses video time, so the final byte count can vary.
 - **1080p**, **720p** and **480p** request server conversion with that resolution limit. Conversion requires download and video transcoding permissions and can use more storage than the original. Failed conversions do not silently download the original.
-- **Original** keeps embedded audio and subtitles. Formats such as HEVC Main 10 may need software decoding and use more battery offline. External subtitles are unavailable offline. Remove an existing download and download again to change its format.
+- **Original** keeps embedded audio and subtitles. Formats such as HEVC Main 10 may need software decoding and use more battery offline. Select text subtitles and online languages before downloading to keep separate copies in app storage. Failed subtitle requests leave the video available. Remove an existing download and download again to change its format.
+- In the season list, tap a saved episode’s checkmark to open its entry in Downloads. The offline player lists saved episodes in the same season and can autoplay the next consecutive episode.
 - WorkManager runs transfers with a foreground notification. Cancel an active transfer or retry a failed one in Downloads. Interrupted transfers restart from the beginning. Storage providers need to support persistent read and write access. Use local storage for reliable offline access.
 - Saved files are ordinary, unencrypted videos in the chosen folder. They remain after logout or uninstall. Delete file removes the local copy. Remove from list only forgets the entry. Keep the card mounted while playing.
 - With a saved login and an unreachable server, LiteFin opens Downloads automatically.

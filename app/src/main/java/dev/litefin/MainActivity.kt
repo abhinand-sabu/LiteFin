@@ -136,7 +136,8 @@ private fun App(session: SessionModel) {
             composable("downloads") { DownloadsScreen(api, null, local, back) }
             composable("save/{id}") { DownloadsScreen(api, it.arguments!!.getString("id"), local, back) }
             composable("offline/{id}") {
-                PlayerScreen(api, it.arguments!!.getString("id")!!, back, {}, { revision++ }, true)
+                var current by rememberSaveable { mutableStateOf(it.arguments!!.getString("id")!!) }
+                key(current) { PlayerScreen(api, current, back, { current = it }, { revision++ }, true) }
             }
             composable("settings",
                 enterTransition = { fadeIn(androidx.compose.animation.core.tween(110)) },

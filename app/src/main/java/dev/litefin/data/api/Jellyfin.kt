@@ -1,6 +1,7 @@
 package dev.litefin.data.api
 
 import dev.litefin.data.prefs.*
+import dev.litefin.data.download.downloadRate
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -165,15 +166,16 @@ class Jellyfin(val base: String, private val device: String, private val session
         return policy.EnableContentDownloading && policy.EnableVideoPlaybackTranscoding
     }
 
-    internal fun convertedUrl(item: Item, quality: Quality, playId: String): String {
+    internal fun convertedUrl(item: Item, quality: Quality, playId: String, audio: Int? = null): String {
         require(quality != Quality.Original)
         val url = "$base/Videos/${item.Id}/stream.ts".toHttpUrl().newBuilder()
         mapOf("Static" to "false", "DeviceId" to device, "MediaSourceId" to item.sourceId,
             "PlaySessionId" to playId, "VideoCodec" to "h264", "AudioCodec" to "aac",
             "MaxAudioChannels" to "2", "MaxVideoBitDepth" to "8", "AllowVideoStreamCopy" to "false",
             "AllowAudioStreamCopy" to "false", "MaxHeight" to quality.height.toString(),
-            "VideoBitRate" to quality.bitrate.toString(), "AudioBitRate" to "128000"
+            "VideoBitRate" to item.downloadRate(quality).toString(), "AudioBitRate" to "128000"
         ).forEach { (key, value) -> url.addQueryParameter(key, value) }
+        if (audio != null) url.addQueryParameter("AudioStreamIndex", audio.toString())
         return url.build().toString()
     }
 

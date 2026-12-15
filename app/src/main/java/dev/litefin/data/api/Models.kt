@@ -10,13 +10,13 @@ data class Stream(
     val Type: String, val Index: Int, val DisplayTitle: String? = null,
     val Language: String? = null, val Codec: String? = null,
     val Profile: String? = null, val BitDepth: Int? = null, val Height: Int? = null,
-    val IsTextSubtitleStream: Boolean? = null, val IsExternal: Boolean = false
+    val BitRate: Int? = null, val IsTextSubtitleStream: Boolean? = null, val IsExternal: Boolean = false
 ) {
     val label get() = DisplayTitle ?: listOfNotNull(Language, Codec).joinToString(" · ").ifBlank { "Track $Index" }
 }
 
 @Serializable
-data class Source(val Id: String, val MediaStreams: List<Stream>? = null)
+data class Source(val Id: String, val MediaStreams: List<Stream>? = null, val Size: Long? = null, val Bitrate: Int? = null)
 
 enum class Quality(val title: String, val height: Int, val bitrate: Int) {
     Original("Max", 0, 0),

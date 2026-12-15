@@ -23,7 +23,8 @@ import java.util.concurrent.TimeUnit
 private val Context.downloadStore by preferencesDataStore("downloads")
 
 @Serializable
-data class Download(val item: Item, val uri: String, val bytes: Long, val folder: String, val converted: Boolean = false)
+data class Download(val item: Item, val uri: String, val bytes: Long, val folder: String, val converted: Boolean = false,
+    val subtitles: List<SavedText> = emptyList(), val missing: Int = 0, val audioLabel: String? = null)
 
 fun Item.fileTitle() = listOfNotNull(SeriesName, code.takeIf { it.isNotBlank() }, Name).joinToString(" · ")
 internal fun fileName(title: String, extension: String) =
@@ -61,12 +62,15 @@ class Downloads(private val context: Context, val account: String) {
         check(Docs.deleteDocument(context.contentResolver, Uri.parse(file.uri)))
         forget(file)
     }
-    suspend fun forget(file: Download) { context.downloadStore.edit { it.remove(key(file.item.Id)) } }
+    suspend fun forget(file: Download) = withContext(Dispatchers.IO) {
+        context.downloadStore.edit { it.remove(key(file.item.Id)) }
+        file.subtitles.forEach { context.deleteFile(it.file) }
+    }
 
-    fun enqueue(id: String, title: String, folder: String, mode: DownloadMode) {
+    fun enqueue(id: String, title: String, folder: String, mode: DownloadMode, options: Options) {
         val work = OneTimeWorkRequestBuilder<DownloadWorker>()
             .addTag("mode:${mode.name}").addTag("files.$account").addTag("item:$id").addTag("title:${title.take(120)}")
-            .setInputData(workDataOf("account" to account, "item" to id, "folder" to folder, "mode" to mode.name))
+            .setInputData(workDataOf("account" to account, "item" to id, "folder" to folder, "mode" to mode.name, "options" to Json.encodeToString(options)))
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
             .build()
@@ -96,7 +100,7 @@ class DownloadWorker(private val ctx: Context, params: WorkerParameters) : Corou
             else ForegroundInfo(number, notification)
     }
 
-    private fun failure(message: String) = Result.failure(workDataOf("reason" to message))
+    private fun failure(message: String) = Result.failure(workDataOf("reason" to message, "options" to inputData.getString("options")))
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val account = inputData.getString("account")!!
         val media = inputData.getString("item")!!
@@ -107,6 +111,7 @@ class DownloadWorker(private val ctx: Context, params: WorkerParameters) : Corou
         val partialKey = stringPreferencesKey("partial.$account.$media")
         var output: Uri? = null
         var complete = false
+        val captions = mutableListOf<SavedText>()
         try {
             val session = store.read()?.takeIf { it.account == account } ?: return@withContext failure("Sign in again")
             if (catalog.find(media) != null) return@withContext Result.success()
@@ -115,10 +120,12 @@ class DownloadWorker(private val ctx: Context, params: WorkerParameters) : Corou
             val item = api.detail(media)
             val mode = inputData.getString("mode")?.let(DownloadMode::valueOf) ?: DownloadMode.Original
             val quality = mode.quality(item)
+            val options = inputData.getString("options")?.let { Json.decodeFromString<Options>(it) } ?: Options()
+            val audio = item.streams.find { it.Type == "Audio" && it.Index == options.audio }
             val convert = quality != Quality.Original
             if (convert && !api.canConvertDownload()) return@withContext failure("Jellyfin must allow downloads and video conversion")
             val progress = if (convert) TransportProgress((item.RunTimeTicks ?: 0) / 10_000) else null
-            val url = if (convert) api.convertedUrl(item, quality, java.util.UUID.randomUUID().toString())
+            val url = if (convert) api.convertedUrl(item, quality, java.util.UUID.randomUUID().toString(), audio?.Index)
                 else "${api.base}/Items/$media/Download"
             val request = Request.Builder().url(url)
                 .header("Authorization", api.authorization).build()
@@ -162,10 +169,36 @@ class DownloadWorker(private val ctx: Context, params: WorkerParameters) : Corou
                 }
                 if (written == 0L || (total >= 0 && written != total)) throw IOException()
                 if (progress?.complete == false) return@withContext failure("Conversion ended early. Check the Jellyfin server and retry.")
+                val prefs = store.preferences()
+                suspend fun saveText(track: Stream, fetch: suspend () -> Pair<String, ByteArray>) {
+                    try {
+                        val (format, bytes) = fetch()
+                        require(bytes.size in 1..4194304)
+                        dev.litefin.ui.player.parseRemote(RemoteSubtitle("file", Format = format), bytes)
+                        val name = "caption-${java.util.UUID.randomUUID()}"
+                        ctx.openFileOutput(name, Context.MODE_PRIVATE).use { it.write(bytes) }
+                        captions += SavedText(track.copy(Codec = format, Index = -1 - captions.size), name)
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { /* Keep the video and tell the user which count failed. */ }
+                }
+                for (index in options.texts) {
+                    val track = item.streams.find { it.Type == "Subtitle" && it.Index == index } ?: continue
+                    saveText(track) { "vtt" to api.subtitles(item, index) }
+                }
+                for (code in options.languages) {
+                    val locale = java.util.Locale.forLanguageTag(code)
+                    saveText(Stream("Subtitle", 0, locale.displayLanguage + " · Online", code)) {
+                        val matches = api.findSubtitles(media, locale.isO3Language)
+                        val match = matches.first { it.Forced != true && (!prefs.exactOnly || it.IsHashMatch == true) &&
+                            (prefs.allowTranslated || !it.translated) }
+                        match.normalizedFormat to api.subtitleFile(match)
+                    }
+                }
                 ensureActive()
                 withContext(NonCancellable) {
                     val saved = if (convert) item.converted(quality) else item
-                    catalog.save(Download(saved, uri.toString(), written, tree.toString(), convert), partialKey)
+                    catalog.save(Download(saved, uri.toString(), written, tree.toString(), convert, captions,
+                        options.texts.size + options.languages.size - captions.size, if (convert) audio?.label else null), partialKey)
                     complete = true
                 }
             }
@@ -179,6 +212,7 @@ class DownloadWorker(private val ctx: Context, params: WorkerParameters) : Corou
         } catch (_: Exception) { failure("Download failed. Check storage and retry.") }
         finally {
             withContext(NonCancellable) {
+                if (!complete) captions.forEach { ctx.deleteFile(it.file) }
                 if (!complete) output?.let { uri ->
                     if (runCatching { Docs.deleteDocument(resolver, uri) }.getOrDefault(false)) {
                         ctx.downloadStore.edit { if (it[partialKey] == uri.toString()) it.remove(partialKey) }

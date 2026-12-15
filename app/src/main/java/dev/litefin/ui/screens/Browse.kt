@@ -1,5 +1,8 @@
 package dev.litefin.ui.screens
 
+import dev.litefin.data.download.Downloads
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -138,6 +141,18 @@ private fun Posters(api: Jellyfin, list: List<Item>, open: (Item) -> Unit, foote
 
 @Composable
 fun DetailScreen(api: Jellyfin, id: String, revision: Int, play: (String) -> Unit, back: () -> Unit, download: (String) -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val states by remember(api) {
+        val catalog = Downloads(context, api.account)
+        combine(catalog.files, catalog.jobs) { files, jobs ->
+            buildMap {
+                jobs.forEach { (key, job) ->
+                    put(key, if (job.state.isFinished) "Retry download" else "Downloading")
+                }
+                files.forEach { put(it.item.Id, "Downloaded") }
+            }
+        }.distinctUntilChanged()
+    }.collectAsState(emptyMap())
     Column(safe) {
         Header("", back)
         Load("detail", revision, { api.detail(id) }) { item ->
@@ -168,7 +183,15 @@ fun DetailScreen(api: Jellyfin, id: String, revision: Int, play: (String) -> Uni
                                         Text(ep.Name, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                             fontWeight = FontWeight.Medium)
                                     }
-                                    DownloadButton { download(ep.Id) }
+                                    val status = states[ep.Id]
+                                    if (status == null) DownloadButton { download(ep.Id) }
+                                    else IconButton({ download(ep.Id) }) {
+                                        when (status) {
+                                            "Downloaded" -> Icon(Icons.Default.Check, "Downloaded · Open downloads", tint = accent)
+                                            "Downloading" -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                                            else -> Icon(Icons.Default.Refresh, status, tint = accent)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -181,7 +204,7 @@ fun DetailScreen(api: Jellyfin, id: String, revision: Int, play: (String) -> Uni
                         Icon(Icons.Default.PlayArrow, null)
                         Text(if (item.position > 0) "Resume" else "Play")
                     }
-                    OutlinedButton({ download(id) }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Download") }
+                    OutlinedButton({ download(id) }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text(states[id] ?: "Download") }
                     Spacer(Modifier.height(24.dp))
                 }
             }

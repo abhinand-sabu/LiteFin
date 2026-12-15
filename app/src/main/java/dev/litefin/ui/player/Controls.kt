@@ -29,7 +29,7 @@ internal enum class Panel(val label: String) {
 internal fun Item.textTracks() = streams.filter { it.Type == "Subtitle" &&
     (it.IsTextSubtitleStream == true || it.Codec in listOf("srt","subrip","ass","ssa","webvtt","mov_text")) }
 
-internal class Controls(val prefs: Preferences, item: Item, val local: Boolean = false) {
+internal class Controls(val prefs: Preferences, item: Item, val local: Boolean = false, val saved: List<dev.litefin.data.download.SavedText> = emptyList()) {
     var message by mutableStateOf<String?>(null)
     var decoderName by mutableStateOf<String?>(null)
     var brightness by mutableFloatStateOf(.25f)
@@ -46,8 +46,8 @@ internal class Controls(val prefs: Preferences, item: Item, val local: Boolean =
     var speeding by mutableStateOf(false)
     var speed by mutableFloatStateOf(prefs.speed)
     var zoom by mutableStateOf(prefs.zoom)
-    var text by mutableStateOf(if (!local && prefs.captions == Captions.On) {
-        val tracks = item.textTracks()
+    var text by mutableStateOf(if (prefs.captions == Captions.On) {
+        val tracks = if (local) saved.map { it.track } else item.textTracks()
         tracks.find { prefs.subtitle.matches(it.Language) } ?: tracks.firstOrNull()
     } else null)
     var textError by mutableStateOf(false)
@@ -71,6 +71,7 @@ internal class Controls(val prefs: Preferences, item: Item, val local: Boolean =
 
 @Composable
 internal fun ServerCaptions(api: Jellyfin, item: Item, player: Player, controls: Controls, padding: Float) {
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val stream = controls.text
     var subtitle by remember(stream) { mutableStateOf<Subtitle?>(null) }
     LaunchedEffect(stream) {
@@ -78,9 +79,11 @@ internal fun ServerCaptions(api: Jellyfin, item: Item, player: Player, controls:
         controls.textError = false
         controls.loading = true
         try {
-            val bytes = api.subtitles(item, stream.Index)
-            subtitle = withContext(Dispatchers.Default) {
-                WebvttParser().parseToLegacySubtitle(bytes, 0, bytes.size).also { require(it.eventTimeCount > 0) }
+            subtitle = withContext(Dispatchers.IO) {
+                if (controls.local) {
+                    val entry = controls.saved.first { it.track.Index == stream.Index }
+                    parseRemote(RemoteSubtitle("file", Format = stream.Codec), app.openFileInput(entry.file).use { it.readBytes() })
+                } else parseRemote(RemoteSubtitle("server", Format = "vtt"), api.subtitles(item, stream.Index))
             }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { controls.textError = true }
@@ -195,7 +198,7 @@ internal fun MenuContent(c: Controls, player: Player, tracks: Tracks, item: Item
                 }
             }
             Panel.Text -> {
-                if (!c.local) TextButton({
+                TextButton({
                     c.panel = Panel.Online
                     if (online.results.isEmpty() && !online.busy) online.search(online.language)
                 }, Modifier.fillMaxWidth()) {
@@ -205,7 +208,7 @@ internal fun MenuContent(c: Controls, player: Player, tracks: Tracks, item: Item
                 online.active?.let { Choice(it.Name ?: "Online track", true) { c.panel = Panel.Online } }
                 Section("Tracks")
                 NativeTracks(player, tracks, C.TRACK_TYPE_TEXT, c)
-                val available = if (c.local) emptyList() else item.textTracks()
+                val available = if (c.local) c.saved.map { it.track } else item.textTracks()
                 available.forEach { s ->
                     Choice(s.label, c.text == s) {
                         online.useLocal()

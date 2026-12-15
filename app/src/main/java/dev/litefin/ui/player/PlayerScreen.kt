@@ -50,6 +50,7 @@ import dev.litefin.data.api.*
 import dev.litefin.ui.screens.*
 import kotlinx.coroutines.*
 import java.util.UUID
+import kotlinx.coroutines.flow.first
 
 @Composable
 fun PlayerScreen(api: Jellyfin, id: String, back: () -> Unit, next: (String) -> Unit, changed: () -> Unit, local: Boolean = false) {
@@ -76,7 +77,7 @@ fun PlayerScreen(api: Jellyfin, id: String, back: () -> Unit, next: (String) -> 
             val ms = api.sync?.position(id) ?: file.item.position
             val ticks = if (ms * 10000 >= (file.item.RunTimeTicks ?: Long.MAX_VALUE)) 0L else ms * 10000
             file.copy(item = file.item.copy(UserData = UserData(ticks)))
-        }) { file -> Video(api, file.item, back, next, changed, file.uri) }
+        }) { file -> Video(api, file.item, back, next, changed, file.uri, file.subtitles) }
         else Load("video", id, { api.detail(id) }) { item ->
             if (item.Id == id) key(id) { Video(api, item, back, next, changed) }
         }
@@ -84,15 +85,15 @@ fun PlayerScreen(api: Jellyfin, id: String, back: () -> Unit, next: (String) -> 
 }
 
 @Composable
-private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) -> Unit, changed: () -> Unit, localUri: String? = null) {
+private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) -> Unit, changed: () -> Unit, localUri: String? = null, saved: List<dev.litefin.data.download.SavedText> = emptyList()) {
     val context = LocalContext.current
     val activity = context as MainActivity
     val settings = LocalPreferences.current
     val prefs = if (localUri == null) settings else settings.copy(quality = Quality.Original,
-        thermalLimit = false, convertHevc = false, autoFallback = false, autoplay = false)
+        thermalLimit = false, convertHevc = false, autoFallback = false)
     val video = remember(item) { item.streams.firstOrNull { it.Type == "Video" } }
     val c = remember {
-        Controls(prefs, item, localUri != null).apply {
+        Controls(prefs, item, localUri != null, saved).apply {
             if (prefs.thermalLimit && quality == Quality.Original && needsMain10(video)) {
                 val supported = runCatching {
                     MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_H265, false, false).any { codec ->
@@ -155,7 +156,7 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
             .build()
     }
     val scope = rememberCoroutineScope()
-    val online = remember(player) { OnlineCaptions(scope, api, item, player, c).also { c.online = it } }
+    val online = remember(player) { OnlineCaptions(scope, api, item, player, c, DirectSubs(context.applicationContext, api.account)).also { c.online = it } }
     var episodes by remember { mutableStateOf(listOf(item)) }
     var audioSession by remember { mutableIntStateOf(player.audioSessionId) }
     DisposableEffect(audioSession, c.boost) {
@@ -286,6 +287,8 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
                 initializedTimestampMs: Long, initializationDurationMs: Long
             ) {
                 c.decoderName = decoderName
+                if (localUri != null && softwareDecoder(decoderName))
+                    c.message = "Software decoding · May increase battery use"
             }
         }
         owner.lifecycle.addObserver(lifecycle)
@@ -373,7 +376,12 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
 
     LaunchedEffect(item.Id) {
         try {
-            if (localUri == null && item.SeriesId != null && item.SeasonId != null) {
+            if (localUri != null && item.SeriesId != null) {
+                episodes = dev.litefin.data.download.Downloads(context.applicationContext, api.account)
+                    .files.first().map { it.item }.filter { it.SeriesId == item.SeriesId && it.SeasonId == item.SeasonId }
+                    .sortedBy { it.IndexNumber }
+                following = episodes.firstOrNull { it.IndexNumber == item.IndexNumber?.plus(1) }
+            } else if (item.SeriesId != null && item.SeasonId != null) {
                 episodes = withContext(Dispatchers.Default) { api.episodes(item.SeriesId, item.SeasonId) }
                 val index = episodes.indexOfFirst { it.Id == item.Id }
                 following = if (index < 0) null else episodes.getOrNull(index+1)

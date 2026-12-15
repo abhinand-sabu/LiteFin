@@ -144,7 +144,7 @@ internal fun HeaderControls(item: Item, c: Controls, compact: Boolean, captionsA
                 activity.enterPictureInPictureMode(params)
             }
         }
-        if (!c.local && item.SeriesId != null) Tool(Symbol.List) { c.panel = Panel.Episodes }
+        if (item.SeriesId != null) Tool(Symbol.List) { c.panel = Panel.Episodes }
         Tool(Symbol.Audio) { c.panel = Panel.Audio }
         Tool(Symbol.CC, active = captionsActive) { c.panel = Panel.Text }
     }

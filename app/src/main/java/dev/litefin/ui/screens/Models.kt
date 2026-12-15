@@ -85,6 +85,7 @@ class SessionModel(app: Application) : AndroidViewModel(app) {
 
     fun logout() = runTask {
         saved?.let { androidx.work.WorkManager.getInstance(getApplication()).cancelAllWorkByTag("files.${it.account}") }
+        saved?.let { DirectSubs(getApplication(), it.account).clear() }
         store.save(null)
         api?.close()
         api = null

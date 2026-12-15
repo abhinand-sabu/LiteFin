@@ -28,6 +28,25 @@ class ConversionTest {
         assertFalse(url.toString().contains("secret"))
     }
 
+    @Test fun downloadBudgetAndAudioSelection() {
+        val item = video.copy(RunTimeTicks = 25800000000L, MediaStreams = listOf(
+            Stream("Video", 0, Codec = "hevc", Height = 1080, BitRate = 3000000)))
+        assertEquals(4050000, item.downloadRate(Quality.FullHD))
+        assertEquals(3000000, item.downloadRate(Quality.HD))
+        assertEquals(1500000, item.downloadRate(Quality.Low))
+        assertTrue(item.estimate(Quality.FullHD)!! in 1420000000L..1440000000L)
+        assertNull(item.estimate(Quality.Original))
+        val api = Jellyfin("https://test.invalid", "device", Session("https://test.invalid","","user","secret"))
+        val url = api.convertedUrl(item, Quality.FullHD, "play", 3).toHttpUrl()
+        assertEquals("3", url.queryParameter("AudioStreamIndex"))
+        assertEquals("4050000", url.queryParameter("VideoBitRate"))
+    }
+
+    @Test fun providerUsesFileIds() {
+        val matches = parseMatches("""{"data":[{"attributes":{"files":[{"file_id":123},{"file_id":456}]}}]}""")
+        assertEquals(listOf("123","456"), matches.map { it.Id })
+    }
+
     @Test fun partialTransportCannotBeSaved() {
         fun packet(seconds: Long) = ByteArray(188).apply {
             val pts = seconds * 90000

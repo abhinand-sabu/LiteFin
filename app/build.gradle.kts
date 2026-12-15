@@ -11,8 +11,8 @@ android {
         applicationId = "dev.litefin"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "2.0.0"
+        versionCode = 11
+        versionName = "2.1.0"
         if (providers.gradleProperty("arm64Only").isPresent) ndk.abiFilters.add("arm64-v8a")
     }
     buildTypes {
