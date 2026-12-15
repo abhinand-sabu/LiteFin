@@ -32,7 +32,15 @@ import kotlinx.coroutines.delay
 
 val accent @Composable get() = MaterialTheme.colorScheme.primary
 val muted @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
-val safe @Composable get() = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
+val safe: Modifier
+    @Composable get() {
+        // A landscape cutout can remain in the last inset dispatch during rotation.
+        val portrait = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+        val insets = WindowInsets.safeDrawing
+        return Modifier.fillMaxSize().windowInsetsPadding(
+            if (portrait) insets.only(WindowInsetsSides.Vertical) else insets
+        )
+    }
 
 @Composable
 fun LoginScreen(model: SessionModel) {
@@ -115,7 +123,7 @@ fun <T : Any> Load(name: String, key: Any, fetch: suspend () -> T, content: @Com
     val value = model.value
     when {
         error != null -> Notice(error) { model.load(key, true, fetch = fetch) }
-        value == null -> Box(Modifier.fillMaxWidth().padding(32.dp), Alignment.Center) {
+        value == null -> Box(Modifier.fillMaxSize(), Alignment.Center) {
             CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp)
         }
         else -> content(value)
@@ -123,7 +131,7 @@ fun <T : Any> Load(name: String, key: Any, fetch: suspend () -> T, content: @Com
 }
 
 @Composable
-fun Artwork(api: Jellyfin, item: Item, modifier: Modifier, width: Int = 320, backdrop: Boolean = false) {
+fun Artwork(api: Jellyfin, item: Item, modifier: Modifier, width: Int = 320, backdrop: Boolean = false, badges: Boolean = true) {
     val context = LocalContext.current
     val limit = (width * LocalPreferences.current.artwork.scale).toInt()
     val url = remember(api,item,limit,backdrop) { api.image(item, limit, backdrop) }
@@ -133,12 +141,15 @@ fun Artwork(api: Jellyfin, item: Item, modifier: Modifier, width: Int = 320, bac
     Box(modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
 
         var missing by remember(url) { mutableStateOf(false) }
+        var loadingBackdrop by remember(url) { mutableStateOf(backdrop) }
         AsyncImage(request, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop,
-            onError = { missing = true })
+            onSuccess = { loadingBackdrop = false },
+            onError = { loadingBackdrop = false; missing = true })
+        if (loadingBackdrop) CircularProgressIndicator(Modifier.align(Alignment.Center).size(26.dp), strokeWidth = 2.dp)
         if (missing) Image(painterResource(R.drawable.logo), null, Modifier.align(Alignment.Center).size(40.dp))
-        if (LocalPreferences.current.showWatched && item.UserData?.Played == true) Icon(Icons.Default.CheckCircle, "Watched",
+        if (badges && LocalPreferences.current.showWatched && item.UserData?.Played == true) Icon(Icons.Default.CheckCircle, "Watched",
             Modifier.align(Alignment.TopEnd).padding(6.dp).background(Color.Black, RoundedCornerShape(50)), tint = accent)
-        if (LocalPreferences.current.showProgress && item.progress > 0) LinearProgressIndicator({ item.progress },
+        if (badges && LocalPreferences.current.showProgress && item.progress > 0) LinearProgressIndicator({ item.progress },
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp))
     }
 }

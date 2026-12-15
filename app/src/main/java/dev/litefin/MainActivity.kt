@@ -42,6 +42,11 @@ class MainActivity : ComponentActivity() {
         pip = isInPictureInPictureMode
     }
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        window.decorView.post { window.decorView.requestApplyInsets() }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(

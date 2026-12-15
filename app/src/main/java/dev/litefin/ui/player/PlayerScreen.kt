@@ -123,6 +123,7 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
     val owner = LocalLifecycleOwner.current
     var visible by remember { mutableStateOf(true) }
     var playing by remember { mutableStateOf(false) }
+    var waitingForFrame by remember { mutableStateOf(true) }
     var buffering by remember { mutableStateOf(true) }
     var failed by remember { mutableStateOf(false) }
     var tracks by remember { mutableStateOf(Tracks.EMPTY) }
@@ -152,6 +153,7 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
         started = false
         failed = false
         buffering = true
+        waitingForFrame = true
         c.quality = quality
         c.audio = if (quality == Quality.Original) null else audio
         playId = UUID.randomUUID().toString()
@@ -174,9 +176,11 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
         }.getOrDefault(.25f).coerceIn(0f,1f)
         val listener = object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) { audioSession = audioSessionId }
+            override fun onRenderedFirstFrame() { waitingForFrame = false }
             override fun onPlaybackStateChanged(state: Int) {
                 buffering = state == Player.STATE_BUFFERING
                 if (state == Player.STATE_READY) {
+                    if (!player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) waitingForFrame = false
                     lastGood = c.quality
                     if (player.duration > 0) duration = player.duration
                     if (!started) {
@@ -234,6 +238,7 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
             player.removeListener(listener)
             report("/Stopped")
             activity.window.attributes = activity.window.attributes.apply { screenBrightness = original }
+            c.speeding = false
             player.release()
             if (started) changed()
         }
@@ -295,7 +300,8 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
     val previous = remember(episodes, item.Id) {
         episodes.getOrNull(episodes.indexOfFirst { it.Id == item.Id } - 1)
     }
-    val controlsVisible = !activity.pip && (visible || failed)
+    val loading = !failed && (waitingForFrame || buffering)
+    val controlsVisible = !activity.pip && c.panel != Panel.Episodes && (visible || failed)
     val config = LocalConfiguration.current
     val minBottom = if (!controlsVisible) 0f else
         ((if (config.screenWidthDp >= 635) 90f else 113f) / config.screenHeightDp.coerceAtLeast(1)).coerceAtMost(.4f)
@@ -342,7 +348,7 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
                     failed -> Box(Modifier.align(Alignment.Center)) {
                         Notice("Playback failed. Try a different quality.") { switch(c.quality,c.audio) }
                     }
-                    buffering -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
+                    loading -> Unit
                     else -> Transport(c,player,playing,compact,
                         previous, following,next,::seek)
                 }
@@ -352,13 +358,16 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
             }
         }
         if (!activity.pip) {
-            c.message?.let {
+            if (loading && c.panel == null) {
+                CircularProgressIndicator(Modifier.size(34.dp), color = Color.White, strokeWidth = 3.dp)
+            }
+            (if (c.speeding) "▶▶  2×" else c.message)?.let {
                 Text(it, Modifier.align(Alignment.TopCenter).padding(top = 66.dp)
                     .background(Color.Black.copy(.85f), androidx.compose.foundation.shape.CircleShape)
                     .padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 13.sp)
             }
             GestureIndicator(c)
-            if (c.panel == Panel.Episodes) EpisodeSheet(item,episodes,c,next)
+            if (c.panel == Panel.Episodes) EpisodePanel(api, item, episodes, position, duration, { c.panel = null }, next)
             else PlayerPanel(c,player,tracks,item,::switch)
         }
     }

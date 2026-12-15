@@ -56,11 +56,23 @@ For phones that struggle with HEVC, choose Original and enable Convert HEVC befo
 
 ## In the player
 
+Use the episode list in fullscreen to see thumbnails, season progress and watched checkmarks. Filter by Watched or Unwatched to narrow the list without changing watch history.
+
+Hold an empty area of the playing video for 2× speed. Release to restore your selected speed. Disable this under Settings → Controls & gestures → Hold for 2× speed.
+
 Tap an empty part of the video to show or hide controls, even while paused. Swipe vertically on the left for app brightness or on the right for player volume. The temporary indicator disappears after release. Brightness returns to its prior value when playback closes. Use the bottom shortcuts for quality, speed, fit and the sleep timer.
 
 ## Online subtitles
 
 LiteFin asks the signed-in Jellyfin server to search its configured subtitle providers. The server needs a working subtitle provider and the account must have subtitle access. Providers can receive video metadata. LiteFin never sends credentials directly to a subtitle provider. It previews selected files in memory and does not write to the shared library.
+
+### Set up Open Subtitles
+
+1. In Jellyfin Web as an administrator, open Dashboard → Plugins → Catalog and install **Open Subtitles**. Restart Jellyfin if prompted.
+2. Open the installed plugin, enter your [OpenSubtitles.com](https://www.opensubtitles.com/) account details and save. See [Jellyfin’s plugin guide](https://jellyfin.org/docs/general/server/plugins/open-subtitles/).
+3. Check that your Jellyfin user can manage subtitles. In LiteFin, select a language under Settings → Online subtitles and test **CC → Find online** during playback.
+
+### Automatic search
 
 The default is automatic search when the requested language is missing or a server track fails to load. Set a language in Settings → Online subtitles. With no explicit language, any available text track counts as a match and searches default to English. Turning captions off disables automatic requests. Choose Manual search only to require a tap, or Prefer online tracks to try a replacement even when a local track exists.
 

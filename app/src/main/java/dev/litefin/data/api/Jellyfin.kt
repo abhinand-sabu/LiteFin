@@ -108,7 +108,7 @@ class Jellyfin(val base: String, private val device: String, private val session
     }
     suspend fun seasons(id: String) = items("Shows/$id/Seasons?UserId=$uid")
     suspend fun episodes(id: String, season: String) =
-        items("Shows/$id/Episodes?SeasonId=$season&UserId=$uid")
+        items("Shows/$id/Episodes?SeasonId=$season&UserId=$uid&EnableUserData=true")
 
     suspend fun next(item: Item, list: List<Item>): Item? {
         val series = item.SeriesId ?: return null

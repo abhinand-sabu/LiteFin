@@ -102,7 +102,9 @@ internal fun BoxScope.GestureIndicator(c: Controls) {
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Glyph(if (brightness) Symbol.Sun else Symbol.Sound, 19.dp)
             Text(if (brightness) "Brightness" else "Volume", fontSize = 14.sp, color = Color.White)
-            Text("${(value * 100 + .5f).toInt()}%", Modifier.width(42.dp),
+            Text("${(value * 100 + .5f).toInt()}%",
+                Modifier.widthIn(min = with(androidx.compose.ui.platform.LocalDensity.current) { 56.sp.toDp() }),
+                maxLines = 1, softWrap = false,
                 textAlign = androidx.compose.ui.text.style.TextAlign.End,
                 fontSize = 15.sp, fontWeight = FontWeight.Bold, color = color)
         }
@@ -252,31 +254,5 @@ internal fun Timeline(position: Long, duration: Long, c: Controls, wide: Boolean
             }
         }
         if (!wide) Shortcuts(c)
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun EpisodeSheet(item: Item, list: List<Item>, c: Controls, next: (String) -> Unit) {
-    ModalBottomSheet(onDismissRequest = { c.panel = null }, containerColor = Color(0xff1d1d20),
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), sheetMaxWidth = 640.dp) {
-        Text("Episodes",Modifier.padding(start = 20.dp,bottom = 14.dp),fontSize = 18.sp,fontWeight = FontWeight.Bold)
-        LazyColumn(Modifier.padding(horizontal = 20.dp),verticalArrangement = Arrangement.spacedBy(10.dp),
-            state = rememberLazyListState(list.indexOfFirst { it.Id == item.Id }.coerceAtLeast(0))) {
-            items(list,key = { it.Id }) { ep ->
-                val active = ep.Id == item.Id
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                    .background(Color.White.copy(alpha = if (active) .15f else .055f))
-                    .clickable { c.panel = null; if (!active) next(ep.Id) }.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(36.dp).background(if (active) Color(0xff9139ea) else Color(0xff414143),
-                        RoundedCornerShape(6.dp)), Alignment.Center) {
-                        if (active) Glyph(Symbol.Play,17.dp) else Text(ep.IndexNumber.toString())
-                    }
-                    Text(ep.Name,Modifier.padding(start = 12.dp),fontSize = 14.sp,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
-                }
-            }
-        }
     }
 }

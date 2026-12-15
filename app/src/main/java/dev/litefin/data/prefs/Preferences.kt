@@ -52,6 +52,7 @@ data class Preferences(
     val zoom: Boolean = false,
     val speed: Float = 1f,
     val step: Int = 10,
+    val holdToSpeed: Boolean = true,
     val doubleTap: Boolean = true,
     val timeout: Int = 4,
     val sliders: Boolean = true,

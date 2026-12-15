@@ -36,13 +36,26 @@ internal fun Modifier.playerGestures(
                 val brightness = left != c.prefs.swapSides
                 var moved = false
                 var previousY = down.position.y
+                val hold = if (c.prefs.holdToSpeed && player.isPlaying) launch {
+                    delay(viewConfiguration.longPressTimeoutMillis)
+                    if (player.isPlaying && c.panel == null) {
+                        c.speeding = true
+                        player.setPlaybackSpeed(2f)
+                    }
+                } else null
                 try {
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (change.isConsumed || event.changes.size > 1) break
+                        if (c.speeding) {
+                            change.consume()
+                            if (!change.pressed) break
+                            continue
+                        }
                         val delta = change.position - down.position
                         if (!moved && delta.getDistance() > viewConfiguration.touchSlop) {
+                            hold?.cancel()
                             moved = true
                             if (!c.prefs.sliders || abs(delta.x) >= abs(delta.y)) break
                             tap?.cancel()
@@ -79,7 +92,14 @@ internal fun Modifier.playerGestures(
                             break
                         }
                     }
-                } finally { c.adjusting = false }
+                } finally {
+                    hold?.cancel()
+                    if (c.speeding) {
+                        c.speeding = false
+                        player.setPlaybackSpeed(c.speed)
+                    }
+                    c.adjusting = false
+                }
             }
         }
     }

@@ -42,6 +42,7 @@ internal class Controls(val prefs: Preferences, item: Item) {
     var quality by mutableStateOf(prefs.startingQuality(item))
     var audio by mutableStateOf(item.streams.find { it.Type == "Audio" && prefs.audio.matches(it.Language) }?.Index)
     var volume by mutableFloatStateOf(prefs.volume / 100f)
+    var speeding by mutableStateOf(false)
     var speed by mutableFloatStateOf(prefs.speed)
     var zoom by mutableStateOf(prefs.zoom)
     var text by mutableStateOf(if (prefs.captions == Captions.On) {

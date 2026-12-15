@@ -18,6 +18,14 @@ class PreferencesTest {
         assertEquals(Preferences(), readPreferences("{}", "System", "Portrait"))
     }
 
+    @Test fun holdSpeedDefaultsOnAndCanBeDisabledWithoutChangingPlaybackSpeed() {
+        val old = readPreferences("""{"speed":1.5}""", null, null)
+        assertTrue(old.holdToSpeed)
+        val saved = readPreferences(Json.encodeToString(old.copy(holdToSpeed = false)), null, null)
+        assertFalse(saved.holdToSpeed)
+        assertEquals(1.5f, saved.speed)
+    }
+
     @Test fun roundTripsNewSettings() {
         val p = Preferences(columns = 5, subtitle = Language.Malayalam, speed = 1.25f,
             nextRow = false, captions = Captions.On, accent = Accent.Lagoon, playback = Orientation.System)
