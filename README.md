@@ -1,5 +1,21 @@
 # LiteFin
 
+**Native Android Jellyfin client** built with Kotlin, Jetpack Compose and Media3.
+
+[Download the latest APK](https://github.com/abhinand-sabu/LiteFin/releases/latest) · Android 8.0+
+
+## Screenshots
+
+Screenshots captured on an Android emulator using synthetic media and subtitles.
+
+| Player | Online subtitles |
+| --- | --- |
+| ![Player](docs/screenshots/player.png) | ![Online subtitles](docs/screenshots/online-subtitles.png) |
+
+| Controls and gestures | Subtitle settings |
+| --- | --- |
+| ![Controls and gestures](docs/screenshots/controls.png) | ![Subtitle settings](docs/screenshots/subtitle-settings.png) |
+
 Native Android Jellyfin client for Android 8 and newer. The UI uses Kotlin, Compose Material 3 and Navigation Compose. ExoPlayer handles direct playback with embedded track selection.
 
 ## Build
@@ -13,7 +29,7 @@ Install Android SDK platform 35, Android SDK Build Tools 36.0.0, and JDK 17 or 2
 adb install -r app/build/outputs/apk/optimized/app-optimized.apk
 ```
 
-The optimized build uses R8, resource shrinking and the local debug signing key so it can update a debug install made on the same machine. Use it for local performance testing. Distribution requires your own release signing configuration.
+The optimized build uses R8, resource shrinking and the local debug signing key so it can update a debug install made on the same machine. Use it for local performance testing. The v1 GitHub APK is signed with a development key for sideloading. For production distribution, configure and securely retain your own release signing key. Updates must use the same signing key.
 
 The MockWebServer tests run locally with synthetic credentials.
 
@@ -63,3 +79,7 @@ Use HTTPS outside trusted networks. Plain HTTP exposes credentials and playback 
 LiteFin uses Media3 with NextLib's FFmpeg extension for devices whose platform decoders cannot handle the source format. Hardware decoding remains preferred for supported formats. Software decoding keeps the original stream but can increase battery and CPU usage. If decoding fails with automatic fallback enabled, LiteFin can request a 720p H.264 transcode. Quality shows the active video resolution and codec. Swipe indicators are temporary percentage readouts.
 
 For a smaller ARM64 build, use `./gradlew assembleOptimized -Parm64Only`. The ABI-specific APK is in app/build/outputs/apk/optimized.
+
+## APK downloads
+
+The GitHub release includes an ARM64 APK for most modern Android phones. Other architectures can build from source with `./gradlew assembleOptimized`. Install APKs only from a trusted source and allow installation from your browser or file manager when Android prompts.
