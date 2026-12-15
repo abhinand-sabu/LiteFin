@@ -10,6 +10,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlayerTest {
+    @Test fun thermalLimitAvoidsUpscalingAndRepeatedTranscoding() {
+        assertTrue(needsCooling(Quality.Original, 1080, "c2.vendor.avc"))
+        assertTrue(needsCooling(Quality.Original, 720, "ffmpegVideo"))
+        assertFalse(needsCooling(Quality.Original, 720, "c2.vendor.avc"))
+        assertFalse(needsCooling(Quality.HD, 720, "ffmpegVideo"))
+        assertFalse(needsCooling(Quality.Low, 480, null))
+    }
+
     @Test fun decoderFallbackIsBounded() {
         assertEquals(Quality.HD, recoveryQuality(Quality.Original, true, 4003))
         assertEquals(Quality.HD, recoveryQuality(Quality.FullHD, true, 4003))

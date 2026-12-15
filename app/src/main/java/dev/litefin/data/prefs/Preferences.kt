@@ -46,6 +46,7 @@ data class Preferences(
     val artwork: ArtworkSize = ArtworkSize.Standard,
     val quality: Quality = Quality.Original,
     val convertHevc: Boolean = false,
+    val thermalLimit: Boolean = true,
     val autoFallback: Boolean = true,
     val autoplay: Boolean = false,
     val resume: Boolean = true,
@@ -53,6 +54,7 @@ data class Preferences(
     val speed: Float = 1f,
     val step: Int = 10,
     val holdToSpeed: Boolean = true,
+    val holdSpeed: Float = 2f,
     val doubleTap: Boolean = true,
     val timeout: Int = 4,
     val sliders: Boolean = true,
@@ -88,7 +90,7 @@ internal fun readPreferences(raw: String?, browsing: String?, playback: String?)
     val p = raw?.let { runCatching { codec.decodeFromString<Preferences>(it) }.getOrNull() } ?: legacy
     return p.copy(swipeRange = p.swipeRange.coerceIn(30,100), columns = p.columns.coerceIn(2, 6), volume = p.volume.coerceIn(0,100),
         step = p.step.coerceIn(5,60), timeout = p.timeout.coerceIn(2,15),
-        speed = p.speed.coerceIn(.5f,2f), size = p.size.coerceIn(.5f,2f), bottom = p.bottom.coerceIn(0,45))
+        speed = p.speed.coerceIn(.5f,2f), holdSpeed = p.holdSpeed.coerceIn(1.25f,2f), size = p.size.coerceIn(.5f,2f), bottom = p.bottom.coerceIn(0,45))
 }
 
 fun Language.matches(tag: String?): Boolean {

@@ -31,6 +31,7 @@ internal fun Item.textTracks() = streams.filter { it.Type == "Subtitle" &&
 
 internal class Controls(val prefs: Preferences, item: Item) {
     var message by mutableStateOf<String?>(null)
+    var decoderName by mutableStateOf<String?>(null)
     var brightness by mutableFloatStateOf(.25f)
     var sleep by mutableIntStateOf(0)
     var sync by mutableIntStateOf(0)
@@ -269,7 +270,11 @@ internal fun MenuContent(c: Controls, player: Player, tracks: Tracks, item: Item
                 val exo = player as? androidx.media3.exoplayer.ExoPlayer
                 exo?.videoFormat?.let { format ->
                     val codec = format.sampleMimeType?.substringAfter('/')?.uppercase().orEmpty()
-                    Section("${format.width} × ${format.height} · $codec")
+                    val dec = c.decoderName?.let { name ->
+                        val sw = softwareDecoder(name)
+                        if (sw) " · SW (CPU)" else " · HW"
+                    }.orEmpty()
+                    Section("${format.width} × ${format.height} · $codec$dec")
                     exo.videoDecoderCounters?.let { counters ->
                         Text("${counters.renderedOutputBufferCount} frames · ${counters.droppedBufferCount} dropped",
                             Modifier.padding(horizontal = 12.dp), color = muted, fontSize = 12.sp)

@@ -3,8 +3,11 @@ package dev.litefin.ui.player
 import dev.litefin.MainActivity
 import dev.litefin.data.prefs.*
 import android.app.Activity
+import android.os.PowerManager
 import android.media.audiofx.LoudnessEnhancer
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
@@ -56,6 +59,7 @@ fun PlayerScreen(api: Jellyfin, id: String, back: () -> Unit, next: (String) -> 
         onDispose {
             bars.show(WindowInsetsCompat.Type.systemBars())
             bars.systemBarsBehavior = behavior
+            window.decorView.post { window.decorView.requestApplyInsets() }
         }
     }
     Box(Modifier.fillMaxSize().background(Color.Black), Alignment.Center) {
@@ -96,8 +100,13 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
                 spec.withAdditionalHeaders(mapOf("Authorization" to api.authorization))
             else spec
         }
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(12_000, 24_000, 1_500, 2_500)
+            .setBackBuffer(2_000, false)
+            .build()
         ExoPlayer.Builder(context, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(source))
+            .setLoadControl(loadControl)
             .build()
     }
     val scope = rememberCoroutineScope()
@@ -125,6 +134,7 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
     var playing by remember { mutableStateOf(false) }
     var waitingForFrame by remember { mutableStateOf(true) }
     var buffering by remember { mutableStateOf(true) }
+    var seeking by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var tracks by remember { mutableStateOf(Tracks.EMPTY) }
 
@@ -132,7 +142,7 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
     val start = if (prefs.resume) item.position else 0L
     var position by remember { mutableLongStateOf(start) }
     var duration by remember { mutableLongStateOf((item.RunTimeTicks ?: 0) / 10_000) }
-    var drag by remember { mutableStateOf<Float?>(null) }
+    var dragging by remember { mutableStateOf(false) }
     var interaction by remember { mutableIntStateOf(0) }
     var playId by remember { mutableStateOf(UUID.randomUUID().toString()) }
     var errorCode by remember { mutableIntStateOf(0) }
@@ -154,6 +164,7 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
         failed = false
         buffering = true
         waitingForFrame = true
+        seeking = false
         c.quality = quality
         c.audio = if (quality == Quality.Original) null else audio
         playId = UUID.randomUUID().toString()
@@ -165,7 +176,10 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
     }
     fun seek(ms: Long) {
         interaction++
-        player.seekTo(ms.coerceIn(0, duration.takeIf { it > 0 } ?: Long.MAX_VALUE))
+        val target = ms.coerceIn(0, duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
+        if (target == player.currentPosition) return
+        seeking = true
+        player.seekTo(target)
         position = player.currentPosition
     }
     DisposableEffect(player, owner) {
@@ -176,7 +190,10 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
         }.getOrDefault(.25f).coerceIn(0f,1f)
         val listener = object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) { audioSession = audioSessionId }
-            override fun onRenderedFirstFrame() { waitingForFrame = false }
+            override fun onRenderedFirstFrame() {
+                waitingForFrame = false
+                seeking = false
+            }
             override fun onPlaybackStateChanged(state: Int) {
                 buffering = state == Player.STATE_BUFFERING
                 if (state == Player.STATE_READY) {
@@ -218,8 +235,17 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
             if (event == Lifecycle.Event.ON_STOP ||
                 (event == Lifecycle.Event.ON_PAUSE && !activity.isInPictureInPictureMode)) player.pause()
         }
+        val analytics = object : AnalyticsListener {
+            override fun onVideoDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime, decoderName: String,
+                initializedTimestampMs: Long, initializationDurationMs: Long
+            ) {
+                c.decoderName = decoderName
+            }
+        }
         owner.lifecycle.addObserver(lifecycle)
         player.addListener(listener)
+        player.addAnalyticsListener(analytics)
         player.volume = c.volume
         player.setPlaybackSpeed(c.speed)
         val selection = player.trackSelectionParameters.buildUpon()
@@ -236,6 +262,7 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
         onDispose {
             owner.lifecycle.removeObserver(lifecycle)
             player.removeListener(listener)
+            player.removeAnalyticsListener(analytics)
             report("/Stopped")
             activity.window.attributes = activity.window.attributes.apply { screenBrightness = original }
             c.speeding = false
@@ -247,8 +274,39 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
     LaunchedEffect(tracks, c.textError, started) {
         if (started) online.consider(tracks, c.textError)
     }
+    var hot by remember { mutableStateOf(false) }
+    var thermalAttempted by remember { mutableStateOf(false) }
+    var restoreQuality by remember { mutableStateOf<Quality?>(null) }
+    if (prefs.thermalLimit && android.os.Build.VERSION.SDK_INT >= 29) {
+        DisposableEffect(context) {
+            val power = context.getSystemService(PowerManager::class.java)
+            val listener = PowerManager.OnThermalStatusChangedListener {
+                hot = it >= PowerManager.THERMAL_STATUS_SEVERE
+            }
+            power.addThermalStatusListener(listener)
+            onDispose { power.removeThermalStatusListener(listener) }
+        }
+    }
+    LaunchedEffect(hot, playing, c.panel, c.decoderName, tracks) {
+        if (hot && playing && !failed && !thermalAttempted && c.panel == null &&
+            needsCooling(c.quality, player.videoFormat?.height ?: 0, c.decoderName)) {
+            thermalAttempted = true
+            restoreQuality = c.quality
+            c.message = "Phone running hot · Switching to 720p"
+            switch(Quality.HD, c.audio)
+        }
+    }
+    LaunchedEffect(started, c.quality) {
+        if (started && c.quality == Quality.HD) restoreQuality = null
+    }
     LaunchedEffect(failed) {
         if (!failed) return@LaunchedEffect
+        restoreQuality?.let {
+            restoreQuality = null
+            c.message = "720p unavailable · Restoring playback"
+            switch(it, c.audio)
+            return@LaunchedEffect
+        }
         val fallback = recoveryQuality(c.quality, prefs.autoFallback, errorCode)
             ?: lastGood?.takeIf { prefs.autoFallback && it != c.quality && it != Quality.Original }
         if (fallback != null) {
@@ -283,10 +341,17 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
             report("/Progress")
         }
     }
-    LaunchedEffect(visible, playing, interaction, c.panel, c.adjusting, drag != null) {
-        if (visible && playing && c.panel == null && !c.adjusting && drag == null) {
+    LaunchedEffect(visible, playing, interaction, c.panel, c.adjusting, dragging) {
+        if (visible && playing && c.panel == null && !c.adjusting && !dragging) {
             delay(prefs.timeout * 1000L)
             visible = false
+        }
+    }
+    // A no-op seek or a seek to the very end may never emit a first frame.
+    LaunchedEffect(seeking, buffering, interaction, failed) {
+        if (seeking && !buffering) {
+            if (!failed && player.playbackState != Player.STATE_ENDED) delay(750)
+            seeking = false
         }
     }
     LaunchedEffect(visible, playing, buffering) {
@@ -300,7 +365,7 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
     val previous = remember(episodes, item.Id) {
         episodes.getOrNull(episodes.indexOfFirst { it.Id == item.Id } - 1)
     }
-    val loading = !failed && (waitingForFrame || buffering)
+    val loading = !failed && (waitingForFrame || buffering || seeking)
     val controlsVisible = !activity.pip && c.panel != Panel.Episodes && (visible || failed)
     val config = LocalConfiguration.current
     val minBottom = if (!controlsVisible) 0f else
@@ -324,6 +389,7 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
             }
         })
         ServerCaptions(api, item, player, c, captionBottom)
+        if (loading) Box(Modifier.fillMaxSize().background(Color.Black))
         if (!activity.pip) {
             Box(Modifier.fillMaxSize().playerGestures(c,player,activity.window,
                 toggle = { visible = !visible },
@@ -341,8 +407,10 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
             )).displayCutoutPadding().padding(horizontal = 9.dp)) {
                 val compact = maxWidth < 530.dp
                 val wide = maxWidth >= 635.dp
+                val captionsActive = c.text != null || c.online.active != null ||
+                    tracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
                 Box(Modifier.align(Alignment.TopCenter)) {
-                    HeaderControls(item,c,compact,back)
+                    HeaderControls(item, c, compact, captionsActive, back)
                 }
                 when {
                     failed -> Box(Modifier.align(Alignment.Center)) {
@@ -353,23 +421,29 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
                         previous, following,next,::seek)
                 }
                 Column(Modifier.align(Alignment.BottomCenter)) {
-                    Timeline(drag?.toLong() ?: position,duration,c,wide,{ drag = it },::seek)
+                    Timeline(position, duration, c, wide, { dragging = it }, ::seek)
                 }
             }
         }
         if (!activity.pip) {
             if (loading && c.panel == null) {
-                CircularProgressIndicator(Modifier.size(34.dp), color = Color.White, strokeWidth = 3.dp)
+                CircularProgressIndicator(Modifier.size(38.dp), color = Color.White, strokeWidth = 3.dp)
             }
-            (if (c.speeding) "▶▶  2×" else c.message)?.let {
-                Text(it, Modifier.align(Alignment.TopCenter).padding(top = 66.dp)
-                    .background(Color.Black.copy(.85f), androidx.compose.foundation.shape.CircleShape)
-                    .padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 13.sp)
-            }
+            SpeedNotice(c)
             GestureIndicator(c)
             if (c.panel == Panel.Episodes) EpisodePanel(api, item, episodes, position, duration, { c.panel = null }, next)
             else PlayerPanel(c,player,tracks,item,::switch)
         }
+    }
+}
+
+@Composable
+private fun BoxScope.SpeedNotice(c: Controls) {
+    val speedLabel = if (c.prefs.holdSpeed == 2f) "2" else "${c.prefs.holdSpeed}"
+    (if (c.speeding) "▶▶  ${speedLabel}×" else c.message)?.let {
+        Text(it, Modifier.align(Alignment.TopCenter).padding(top = 66.dp)
+            .background(Color.Black.copy(.85f), androidx.compose.foundation.shape.CircleShape)
+            .padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 13.sp)
     }
 }
 

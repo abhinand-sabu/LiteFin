@@ -52,13 +52,15 @@ The gear on Home opens nine searchable settings pages. Preferences save on chang
 - Audio and Subtitles set language preferences and playback defaults. Subtitle timing adjustments in the player use server text tracks.
 - Artwork & storage controls image request size and clears cached artwork.
 
+On Android 10 and later, Playback → Reduce heat is enabled by default. When Android reports severe heat during high-resolution or software-decoded playback, LiteFin can request a 720p transcode once per video.
+
 For phones that struggle with HEVC, choose Original and enable Convert HEVC before playback. This starts recognized HEVC items at 4 Mb/s H.264 and leaves other formats on direct play. For a slow network, select Data saver in Artwork & storage.
 
 ## In the player
 
 Use the episode list in fullscreen to see thumbnails, season progress and watched checkmarks. Filter by Watched or Unwatched to narrow the list without changing watch history.
 
-Hold an empty area of the playing video for 2× speed. Release to restore your selected speed. Disable this under Settings → Controls & gestures → Hold for 2× speed.
+Hold an empty area of the playing video for 2× speed. Release to restore your selected speed. Change the hold speed or disable the gesture under Settings → Controls & gestures.
 
 Tap an empty part of the video to show or hide controls, even while paused. Swipe vertically on the left for app brightness or on the right for player volume. The temporary indicator disappears after release. Brightness returns to its prior value when playback closes. Use the bottom shortcuts for quality, speed, fit and the sleep timer.
 
@@ -84,7 +86,7 @@ Original uses direct play. Quality limits use Jellyfin HLS transcoding and requi
 
 Use Subtitles to select an embedded track or a Jellyfin text track. Jellyfin tracks use WebVTT and support selectable delay offsets. Positive delay moves subtitles later. Text size, bottom padding, color and background are adjustable. Bitmap subtitles and some formats depend on decoder support. Offline media is outside this MVP. Playback reports are best-effort while the process is alive.
 
-Use HTTPS outside trusted networks. Plain HTTP exposes credentials and playback tokens in transit. The token is stored in private DataStore preferences, without additional encryption. Logout clears local session preferences. Artwork may remain in the app cache.
+Use HTTPS outside trusted networks. Plain HTTP exposes credentials and playback tokens in transit. The token is stored in private DataStore preferences, without additional encryption. Logout clears local session preferences. Artwork may remain in the app cache. If movie or library artwork is unavailable, LiteFin can fetch a generic photo from images.unsplash.com. The image host receives your IP address and requested image size. LiteFin sends no Jellyfin credentials or media titles with these requests.
 
 ## Decoder compatibility
 

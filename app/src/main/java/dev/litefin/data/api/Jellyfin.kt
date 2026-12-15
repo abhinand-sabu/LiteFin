@@ -84,9 +84,12 @@ class Jellyfin(val base: String, private val device: String, private val session
     suspend fun home(showResume: Boolean = true, showNext: Boolean = true) = coroutineScope {
         withTimeoutOrNull(1500) { pendingStop?.await() }
         val resume = async { if (!showResume) emptyList() else items("Users/$uid/Items/Resume?Limit=12&MediaTypes=Video") }
-        val next = async { if (!showNext) emptyList() else items("Shows/NextUp?UserId=$uid&Limit=12") }
+        val next = async { if (!showNext) emptyList() else items("Shows/NextUp?UserId=$uid&Limit=12&EnableResumable=false") }
         val libraries = async { items("Users/$uid/Views") }
-        Home(resume.await(), next.await(), libraries.await())
+        val resumeList = resume.await().distinctBy { it.Id }
+        val resumeIds = resumeList.mapTo(hashSetOf()) { it.Id }
+        val nextList = next.await().distinctBy { it.Id }.filterNot { it.Id in resumeIds }
+        Home(resumeList, nextList, libraries.await())
     }
 
     suspend fun library(id: String, start: Int): Page {

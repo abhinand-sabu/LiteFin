@@ -40,7 +40,7 @@ private fun Group.matches(query: String): Boolean {
         Group.Account -> "logout log out sign in fallback primary address connection tailscale"
         Group.Look -> "theme accent color OLED charcoal dark rotation orientation browsing"
         Group.Browse -> "watched progress badges poster grid columns continue watching next up hide"
-        Group.Video -> "stream quality transcoding fallback HEVC autoplay resume fit zoom fullscreen rotation orientation speed"
+        Group.Video -> "heat temperature thermal battery stream quality transcoding fallback HEVC autoplay resume fit zoom fullscreen rotation orientation speed"
         Group.Gestures -> "hold press speed 2x 2× buttons swipe skip double tap seek brightness volume animation hide time sensitivity"
         Group.Audio -> "volume language sound"
         Group.Text -> "captions CC track language bold background outline size height yellow color"
@@ -245,6 +245,10 @@ fun SettingsPage(name: String, api: Jellyfin, model: SessionModel, back: () -> U
                         if (p.quality == Quality.Original) Toggle("Convert HEVC before playback", p.convertHevc,
                             "Start H.265 videos at 4 Mb/s in H.264. Requires server transcoding.") {
                             save(p.copy(convertHevc = it)) }
+                        if (android.os.Build.VERSION.SDK_INT >= 29) Toggle("Reduce heat", p.thermalLimit,
+                            "When Android reports severe heat, request 720p from Jellyfin for high-resolution or software-decoded video.") {
+                            save(p.copy(thermalLimit = it))
+                        }
                         Toggle("Automatic fallback", p.autoFallback, "Use 720p at 4 Mb/s for unsupported formats. Restore a working stream if a quality change fails.") {
                             save(p.copy(autoFallback = it)) }
                         Toggle("Resume saved progress", p.resume) { save(p.copy(resume = it)) }
@@ -276,8 +280,12 @@ fun SettingsPage(name: String, api: Jellyfin, model: SessionModel, back: () -> U
                     Label("Playback gestures")
                     Block {
                         Toggle("Show skip buttons", p.showSkip) { save(p.copy(showSkip = it)) }
-                        Toggle("Hold for 2× speed", p.holdToSpeed, "Release to return to your selected speed.") {
+                        Toggle("Hold for fast speed", p.holdToSpeed, "Release to return to your selected speed.") {
                             save(p.copy(holdToSpeed = it))
+                        }
+                        if (p.holdToSpeed) {
+                            Pick("Hold speed", p.holdSpeed, listOf(1.25f, 1.5f, 1.75f, 2f),
+                                { if (it == 2f) "2×" else "$it×" }) { save(p.copy(holdSpeed = it)) }
                         }
                         Toggle("Double-tap to seek", p.doubleTap) { save(p.copy(doubleTap = it)) }
                         Pick("Skip interval", p.step, listOf(5,10,15,20,30,60), { "$it seconds" }) { save(p.copy(step = it)) }

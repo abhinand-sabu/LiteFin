@@ -34,6 +34,7 @@ data class Item(
     val Id: String,
     val Name: String = "",
     val Type: String = "",
+    val CollectionType: String? = null,
     val Overview: String? = null,
     val ProductionYear: Int? = null,
     val RunTimeTicks: Long? = null,

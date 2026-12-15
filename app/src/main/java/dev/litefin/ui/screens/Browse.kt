@@ -33,15 +33,17 @@ import kotlinx.coroutines.delay
 fun HomeScreen(api: Jellyfin, revision: Int, open: (Item) -> Unit, library: (String) -> Unit,
                search: () -> Unit, settings: () -> Unit) {
     val prefs = LocalPreferences.current
+    var manualRefresh by rememberSaveable { mutableIntStateOf(0) }
     Column(safe) {
         Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp, 8.dp, 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Brand()
             Spacer(Modifier.weight(1f))
+            IconButton({ manualRefresh++ }) { Icon(Icons.Default.Refresh, "Refresh") }
             IconButton(search) { Icon(Icons.Default.Search, "Search") }
             IconButton(settings) { Icon(Icons.Default.Settings, "Settings") }
         }
-        Load("home", Triple(revision, prefs.resumeRow, prefs.nextRow),
+        Load("home", Triple(revision + manualRefresh, prefs.resumeRow, prefs.nextRow),
             { api.home(prefs.resumeRow, prefs.nextRow) }) { home ->
             LazyColumn {
                 fun LazyListScope.libraries() = item("libraries") {

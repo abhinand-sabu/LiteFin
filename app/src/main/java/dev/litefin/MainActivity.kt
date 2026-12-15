@@ -104,7 +104,10 @@ private fun App(session: SessionModel) {
                 HomeScreen(api, revision, open, { nav.navigate("library/$it") },
                     { nav.navigate("search") }, { nav.navigate("settings") })
             }
-            composable("settings") {
+            composable("settings",
+                enterTransition = { fadeIn(androidx.compose.animation.core.tween(110)) },
+                popExitTransition = { fadeOut(androidx.compose.animation.core.tween(90)) }
+            ) {
                 SettingsHome(api, session, { nav.navigate("settings/$it") }, back)
             }
             composable("settings/{group}") {

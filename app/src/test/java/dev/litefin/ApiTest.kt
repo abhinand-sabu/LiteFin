@@ -74,4 +74,34 @@ class ApiTest {
             }
         }
     }
+
+    @Test fun homeDeduplicatesNextUpFromResume() = runBlocking {
+        MockWebServer().use { server ->
+            val base = normalize(server.url("/").toString())
+            val api = Jellyfin(base, "d", Session(base, "", "u", "token"))
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = when {
+                    request.path!!.startsWith("/Users/u/Items/Resume") -> MockResponse().setBody(
+                        """{"Items":[{"Id":"ep3","Type":"Episode","SeriesId":"s1","Name":"Ep 3"}]}"""
+                    )
+                    request.path!!.startsWith("/Shows/NextUp") -> {
+                        assertTrue(request.path!!.contains("EnableResumable=false"))
+                        MockResponse().setBody(
+                            """{"Items":[{"Id":"ep3","Type":"Episode","SeriesId":"s1","Name":"Ep 3"},
+                                {"Id":"ep4","Type":"Episode","SeriesId":"s1"},
+                                {"Id":"ep9","Type":"Episode","SeriesId":"s2","Name":"Ep 9"}]}"""
+                        )
+                    }
+                    request.path!!.startsWith("/Users/u/Views") -> MockResponse().setBody(
+                        """{"Items":[{"Id":"lib1","Type":"CollectionFolder","CollectionType":"movies","Name":"Movies"}]}"""
+                    )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val home = api.home()
+            assertEquals(listOf("ep3"), home.resume.map { it.Id })
+            assertEquals(listOf("ep4", "ep9"), home.next.map { it.Id })
+            assertEquals("movies", home.libraries.single().CollectionType)
+        }
+    }
 }

@@ -5,6 +5,7 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.*
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import kotlinx.coroutines.*
 import kotlin.math.abs
@@ -36,11 +37,14 @@ internal fun Modifier.playerGestures(
                 val brightness = left != c.prefs.swapSides
                 var moved = false
                 var previousY = down.position.y
+                // Accumulate sub-percent movement without dispatching every touch sample to Android.
+                var rawLevel = if (brightness) c.brightness else c.volume
+                var lastWrite = -32L
                 val hold = if (c.prefs.holdToSpeed && player.isPlaying) launch {
-                    delay(viewConfiguration.longPressTimeoutMillis)
+                    delay(minOf(300L, viewConfiguration.longPressTimeoutMillis))
                     if (player.isPlaying && c.panel == null) {
                         c.speeding = true
-                        player.setPlaybackSpeed(2f)
+                        player.setPlaybackParameters(PlaybackParameters(c.prefs.holdSpeed, 1f))
                     }
                 } else null
                 try {
@@ -63,15 +67,19 @@ internal fun Modifier.playerGestures(
                             c.indicator = if (brightness) LevelKind.Brightness else LevelKind.Volume
                         }
                         if (moved) {
-                            val level = gestureLevel(if (brightness) c.brightness else c.volume,
-                                change.position.y - previousY, size.height, c.prefs.swipeRange, brightness)
+                            rawLevel = gestureLevel(rawLevel, change.position.y - previousY,
+                                size.height, c.prefs.swipeRange, brightness)
                             previousY = change.position.y
-                            if (brightness && c.brightness != level) {
-                                c.brightness = level
-                                window.attributes = window.attributes.apply { screenBrightness = level }
-                            } else if (!brightness && c.volume != level) {
-                                c.volume = level
-                                player.volume = level
+                            if (!change.pressed || change.uptimeMillis - lastWrite >= 32L) {
+                                val level = (rawLevel * 100 + .5f).toInt() / 100f
+                                if (brightness && c.brightness != level) {
+                                    c.brightness = level
+                                    window.attributes = window.attributes.apply { screenBrightness = level }
+                                } else if (!brightness && c.volume != level) {
+                                    c.volume = level
+                                    player.volume = level
+                                }
+                                lastWrite = change.uptimeMillis
                             }
                             change.consume()
                         }

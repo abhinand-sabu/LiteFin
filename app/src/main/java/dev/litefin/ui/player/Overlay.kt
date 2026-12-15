@@ -53,32 +53,36 @@ private enum class Symbol(val label: String, val path: String, val fill: Boolean
 }
 
 @Composable
-private fun Glyph(symbol: Symbol, side: Dp = 23.dp) {
+private fun Glyph(symbol: Symbol, side: Dp = 23.dp, active: Boolean = true) {
     val path = remember(symbol) { if (symbol.path.isEmpty()) Path() else PathParser().parsePathString(symbol.path).toPath() }
     Box(Modifier.size(side), Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             scale(size.width / 24, pivot = Offset.Zero) {
                 when (symbol) {
-                    Symbol.CC -> drawRoundRect(Color.White, Offset(2f,4f), Size(20f,16f), CornerRadius(2f))
+                    Symbol.CC -> drawRoundRect(
+                        Color.White, Offset(2f, 4f), Size(20f, 16f), CornerRadius(2.5f),
+                        style = if (active) Fill else Stroke(1.8f)
+                    )
 
                     else -> drawPath(path, Color.White, style = if (symbol.fill) Fill else
                         Stroke(2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
                 }
             }
         }
-        if (symbol == Symbol.CC) Text("CC", fontWeight = FontWeight.Black, color = Color.Black, fontSize = 9.sp, lineHeight = 10.sp)
+        if (symbol == Symbol.CC) Text("CC", fontWeight = FontWeight.Black,
+            color = if (active) Color.Black else Color.White, fontSize = 9.sp, lineHeight = 10.sp)
         if (symbol == Symbol.Back || symbol == Symbol.Forward)
             Text(LocalPreferences.current.step.toString(), Modifier.padding(top = 6.dp), fontWeight = FontWeight.Bold, fontSize = 9.sp, lineHeight = 10.sp)
     }
 }
 
 @Composable
-private fun Tool(symbol: Symbol, size: Dp = 40.dp, circle: Boolean = false, click: () -> Unit) {
+private fun Tool(symbol: Symbol, size: Dp = 40.dp, circle: Boolean = false, active: Boolean = true, click: () -> Unit) {
     val interval = LocalPreferences.current.step.toString()
     val big = symbol == Symbol.Play || symbol == Symbol.Pause
     Box(Modifier.size(size).clip(CircleShape).background(if (circle) Color.Black.copy(alpha = .55f) else Color.Transparent)
         .semantics { contentDescription = symbol.label.replace("10", interval) }.clickable(onClick = click), Alignment.Center) {
-        Glyph(symbol, if (big) 34.dp else if (symbol == Symbol.Back || symbol == Symbol.Forward) 26.dp else 23.dp)
+        Glyph(symbol, if (big) 34.dp else if (symbol == Symbol.Back || symbol == Symbol.Forward) 26.dp else 23.dp, active)
     }
 }
 
@@ -88,7 +92,6 @@ internal fun BoxScope.GestureIndicator(c: Controls) {
     val last = remember { mutableStateOf(LevelKind.Volume) }
     if (kind != null) SideEffect { last.value = kind }
     val brightness = (kind ?: last.value) == LevelKind.Brightness
-    val value = if (brightness) c.brightness else c.volume
     val color = if (brightness) Color(0xffffd685) else accent
     androidx.compose.animation.AnimatedVisibility(
         visible = kind != null,
@@ -102,17 +105,28 @@ internal fun BoxScope.GestureIndicator(c: Controls) {
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Glyph(if (brightness) Symbol.Sun else Symbol.Sound, 19.dp)
             Text(if (brightness) "Brightness" else "Volume", fontSize = 14.sp, color = Color.White)
-            Text("${(value * 100 + .5f).toInt()}%",
-                Modifier.widthIn(min = with(androidx.compose.ui.platform.LocalDensity.current) { 56.sp.toDp() }),
-                maxLines = 1, softWrap = false,
-                textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                fontSize = 15.sp, fontWeight = FontWeight.Bold, color = color)
+            // Read the level only during drawing so a swipe never remeasures the pill.
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val paint = remember(color, density) {
+                android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = color.toArgb()
+                    textSize = with(density) { 15.sp.toPx() }
+                    textAlign = android.graphics.Paint.Align.RIGHT
+                    isFakeBoldText = true
+                }
+            }
+            fun percentage() = "${((if (brightness) c.brightness else c.volume) * 100 + .5f).toInt()}%"
+            Canvas(Modifier.size(with(density) { 56.sp.toDp() }, with(density) { 22.sp.toDp() })
+                .semantics { stateDescription = percentage() }) {
+                drawContext.canvas.nativeCanvas.drawText(percentage(), size.width,
+                    (size.height - paint.ascent() - paint.descent()) / 2, paint)
+            }
         }
     }
 }
 
 @Composable
-internal fun HeaderControls(item: Item, c: Controls, compact: Boolean, back: () -> Unit) {
+internal fun HeaderControls(item: Item, c: Controls, compact: Boolean, captionsActive: Boolean, back: () -> Unit) {
     val activity = LocalContext.current as MainActivity
     Row(Modifier.fillMaxWidth().padding(top = if (compact) 12.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
@@ -132,7 +146,7 @@ internal fun HeaderControls(item: Item, c: Controls, compact: Boolean, back: () 
         }
         if (item.SeriesId != null) Tool(Symbol.List) { c.panel = Panel.Episodes }
         Tool(Symbol.Audio) { c.panel = Panel.Audio }
-        Tool(Symbol.CC) { c.panel = Panel.Text }
+        Tool(Symbol.CC, active = captionsActive) { c.panel = Panel.Text }
     }
 }
 
@@ -216,24 +230,41 @@ internal fun BoxScope.Transport(c: Controls, player: Player, playing: Boolean, c
 }
 
 @Composable
-internal fun Timeline(position: Long, duration: Long, c: Controls, wide: Boolean, drag: (Float?) -> Unit, seek: (Long) -> Unit) {
+internal fun Timeline(current: Long, duration: Long, c: Controls, wide: Boolean, drag: (Boolean) -> Unit, seek: (Long) -> Unit) {
+    var preview by remember { mutableStateOf<Long?>(null) }
+    val position = preview ?: current
+    val performSeek by rememberUpdatedState(seek)
     val end = (System.currentTimeMillis() + ((duration-position)/c.speed).toLong()) / 60000
     val clock = remember(end) { SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(end*60000)) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 0.dp)) {
         val trackColor = accent
         Canvas(Modifier.fillMaxWidth().height(36.dp).pointerInput(duration) {
             awaitEachGesture {
-                var point = awaitFirstDown()
-                var ms = 0f
+                val down = awaitFirstDown()
+                var horizontal = false
+                drag(true)
                 try {
-                    while (point.pressed) {
-                        ms = (point.position.x / size.width).coerceIn(0f,1f) * duration
-                        drag(ms)
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val point = event.changes.singleOrNull() ?: break
+                        if (point.id != down.id || point.isConsumed) break
+                        val delta = point.position - down.position
+                        if (!horizontal && delta.getDistance() > viewConfiguration.touchSlop) {
+                            if (kotlin.math.abs(delta.y) > kotlin.math.abs(delta.x)) break
+                            horizontal = true
+                        }
+                        val target = ((point.position.x / size.width).coerceIn(0f, 1f) * duration).toLong()
                         point.consume()
-                        point = awaitPointerEvent().changes.first()
+                        if (!point.pressed) {
+                            if (duration > 0) performSeek(target)
+                            break
+                        }
+                        if (horizontal) preview = target
                     }
-                    seek(ms.toLong())
-                } finally { drag(null) }
+                } finally {
+                    preview = null
+                    drag(false)
+                }
             }
         }) {
             val x = size.width * (position.toFloat()/duration.coerceAtLeast(1)).coerceIn(0f,1f)

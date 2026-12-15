@@ -14,7 +14,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.painterResource
@@ -32,11 +36,12 @@ import kotlinx.coroutines.delay
 
 val accent @Composable get() = MaterialTheme.colorScheme.primary
 val muted @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+@OptIn(ExperimentalLayoutApi::class)
 val safe: Modifier
     @Composable get() {
         // A landscape cutout can remain in the last inset dispatch during rotation.
         val portrait = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
-        val insets = WindowInsets.safeDrawing
+        val insets = WindowInsets.safeDrawing.union(WindowInsets.systemBarsIgnoringVisibility)
         return Modifier.fillMaxSize().windowInsetsPadding(
             if (portrait) insets.only(WindowInsetsSides.Vertical) else insets
         )
@@ -131,22 +136,90 @@ fun <T : Any> Load(name: String, key: Any, fetch: suspend () -> T, content: @Com
 }
 
 @Composable
+private fun LibraryThumb(item: Item) {
+    val kind = (item.CollectionType ?: item.Name).lowercase()
+    val isMovies = kind.contains("movie")
+    val isShows = kind.contains("tv") || kind.contains("show") || kind.contains("series")
+    val colors = when {
+        isMovies -> listOf(Color(0xFF3A1838), Color(0xFF1D132B), Color(0xFF101016))
+        isShows -> listOf(Color(0xFF132E42), Color(0xFF1A1F38), Color(0xFF101016))
+        else -> listOf(Color(0xFF26203A), Color(0xFF181624), Color(0xFF101016))
+    }
+    val tint = when {
+        isMovies -> Color(0xFFFF8BA7)
+        isShows -> Color(0xFF7AD7F0)
+        else -> accent
+    }
+    Box(Modifier.fillMaxSize().background(Brush.linearGradient(colors)), Alignment.Center) {
+        Canvas(Modifier.size(44.dp)) {
+            val s = size.width / 24f
+            if (isMovies) {
+                // Film strip / clapperboard glyph
+                drawRoundRect(tint, Offset(2f * s, 4f * s), Size(20f * s, 16f * s),
+                    CornerRadius(2.5f * s), style = Stroke(1.8f * s))
+                drawLine(tint, Offset(2f * s, 9f * s), Offset(22f * s, 9f * s), 1.6f * s)
+                for (x in listOf(7f, 12f, 17f)) {
+                    drawLine(tint, Offset(x * s, 4f * s), Offset((x - 1.5f) * s, 9f * s), 1.5f * s)
+                }
+            } else if (isShows) {
+                // TV screen with stand glyph
+                drawRoundRect(tint, Offset(2f * s, 4f * s), Size(20f * s, 13f * s),
+                    CornerRadius(2.5f * s), style = Stroke(1.8f * s))
+                drawLine(tint, Offset(8f * s, 20f * s), Offset(16f * s, 20f * s), 1.8f * s, cap = StrokeCap.Round)
+                drawLine(tint, Offset(12f * s, 17f * s), Offset(12f * s, 20f * s), 1.8f * s)
+            } else {
+                // Media folder glyph
+                drawRoundRect(tint, Offset(2f * s, 6f * s), Size(20f * s, 14f * s),
+                    CornerRadius(2.5f * s), style = Stroke(1.8f * s))
+                drawLine(tint, Offset(2f * s, 10f * s), Offset(22f * s, 10f * s), 1.6f * s)
+            }
+        }
+        val tag = when {
+            isMovies -> "MOVIES"
+            isShows -> "TV SHOWS"
+            else -> "LIBRARY"
+        }
+        Text(tag, Modifier.align(Alignment.BottomStart).padding(10.dp),
+            color = tint.copy(alpha = 0.85f), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+    }
+}
+
+@Composable
 fun Artwork(api: Jellyfin, item: Item, modifier: Modifier, width: Int = 320, backdrop: Boolean = false, badges: Boolean = true) {
     val context = LocalContext.current
     val limit = (width * LocalPreferences.current.artwork.scale).toInt()
-    val url = remember(api,item,limit,backdrop) { api.image(item, limit, backdrop) }
-    val request = remember(url, api) {
-        ImageRequest.Builder(context).data(url).addHeader("Authorization", api.authorization).build()
+    val library = item.Type in listOf("CollectionFolder", "UserView")
+    val primary = remember(api, item, limit, backdrop) { api.image(item, limit, backdrop) }
+    val fallback = remember(item, limit) {
+        val photo = when (if (item.Type == "Movie") "movie" else (item.CollectionType ?: item.Name).lowercase()) {
+            "movies", "movie" -> "1489599849927-2ee91cede3ba"
+            "tvshows", "shows", "series", "tv shows" -> "1593784991095-a205069470b6"
+            else -> null
+        }
+        if ((library || item.Type == "Movie") && photo != null) "https://images.unsplash.com/photo-$photo?w=$limit" else null
+    }
+    // Jellyfin can serve a generated image even when Views omits ImageTags.
+    var useFallback by remember(primary) { mutableStateOf(false) }
+    val url = if (useFallback) fallback else primary
+    val request = remember(url, api, useFallback) {
+        ImageRequest.Builder(context).data(url).apply {
+            if (!useFallback) addHeader("Authorization", api.authorization)
+        }.build()
     }
     Box(modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
-
         var missing by remember(url) { mutableStateOf(false) }
-        var loadingBackdrop by remember(url) { mutableStateOf(backdrop) }
+        var loading by remember(url) { mutableStateOf(backdrop) }
         AsyncImage(request, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop,
-            onSuccess = { loadingBackdrop = false },
-            onError = { loadingBackdrop = false; missing = true })
-        if (loadingBackdrop) CircularProgressIndicator(Modifier.align(Alignment.Center).size(26.dp), strokeWidth = 2.dp)
-        if (missing) Image(painterResource(R.drawable.logo), null, Modifier.align(Alignment.Center).size(40.dp))
+            onSuccess = { loading = false },
+            onError = {
+                if (!useFallback && fallback != null) useFallback = true
+                else { loading = false; missing = true }
+            })
+        if (loading) CircularProgressIndicator(Modifier.align(Alignment.Center).size(26.dp), strokeWidth = 2.dp)
+        if (missing) {
+            if (library) LibraryThumb(item)
+            else Image(painterResource(R.drawable.logo), null, Modifier.align(Alignment.Center).size(40.dp))
+        }
         if (badges && LocalPreferences.current.showWatched && item.UserData?.Played == true) Icon(Icons.Default.CheckCircle, "Watched",
             Modifier.align(Alignment.TopEnd).padding(6.dp).background(Color.Black, RoundedCornerShape(50)), tint = accent)
         if (badges && LocalPreferences.current.showProgress && item.progress > 0) LinearProgressIndicator({ item.progress },
