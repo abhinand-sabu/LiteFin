@@ -1,0 +1,65 @@
+# LiteFin
+
+Native Android Jellyfin client for Android 8 and newer. The UI uses Kotlin, Compose Material 3 and Navigation Compose. ExoPlayer handles direct playback with embedded track selection.
+
+## Build
+
+Install Android SDK platform 35, Android SDK Build Tools 36.0.0, and JDK 17 or 21. Set ANDROID_HOME or specify sdk.dir in local.properties. On macOS the Gradle wrapper can use Android Studio's bundled runtime if JAVA_HOME is unset.
+
+```sh
+./gradlew assembleDebug
+./gradlew testDebugUnitTest
+./gradlew assembleOptimized
+adb install -r app/build/outputs/apk/optimized/app-optimized.apk
+```
+
+The optimized build uses R8, resource shrinking and the local debug signing key so it can update a debug install made on the same machine. Use it for local performance testing. Distribution requires your own release signing configuration.
+
+The MockWebServer tests run locally with synthetic credentials.
+
+## Usage
+
+Enter a complete server address including http:// or https://. A reverse proxy path is supported. The optional fallback must reach the same trusted server. The app probes each address for up to two seconds at startup and sign-in. Use the final server URL because the API client does not follow redirects.
+
+Tap an episode to play it or open a movie and press Play or Resume. Tap the video to toggle controls. Double-tap either half to seek ten seconds by default. Settings lets you choose Landscape, Portrait or System independently for fullscreen playback and browsing. These choices persist after logout.
+
+## Settings
+
+The gear on Home opens nine searchable settings pages. Preferences save on change and remain local to the device. Restore defaults keeps the server session intact and resets preferences.
+
+- Server & account shows active, primary and fallback addresses. Log out to change the server.
+- Appearance controls OLED black, charcoal, accent color and browsing orientation.
+- Home & libraries controls row visibility, order, progress badges and poster columns.
+- Playback controls quality, HEVC conversion, decoder fallback, auto-advance, resume, zoom, orientation and speed.
+- Controls & gestures controls swipe sensitivity, side assignment, skip buttons, double-tap, skip interval, control fade, finish time and timeout.
+- Online subtitles controls automatic retrieval, provider search language, exact matching and machine translation preferences.
+- Audio and Subtitles set language preferences and playback defaults. Subtitle timing adjustments in the player use server text tracks.
+- Artwork & storage controls image request size and clears cached artwork.
+
+For phones that struggle with HEVC, choose Original and enable Convert HEVC before playback. This starts recognized HEVC items at 4 Mb/s H.264 and leaves other formats on direct play. For a slow network, select Data saver in Artwork & storage.
+
+## In the player
+
+Tap an empty part of the video to show or hide controls, even while paused. Swipe vertically on the left for app brightness or on the right for player volume. The temporary indicator disappears after release. Brightness returns to its prior value when playback closes. Use the bottom shortcuts for quality, speed, fit and the sleep timer.
+
+## Online subtitles
+
+LiteFin asks the signed-in Jellyfin server to search its configured subtitle providers. The server needs a working subtitle provider and the account must have subtitle access. Providers can receive video metadata. LiteFin never sends credentials directly to a subtitle provider. It previews selected files in memory and does not write to the shared library.
+
+The default is automatic search when the requested language is missing or a server track fails to load. Set a language in Settings → Online subtitles. With no explicit language, any available text track counts as a match and searches default to English. Turning captions off disables automatic requests. Choose Manual search only to require a tap, or Prefer online tracks to try a replacement even when a local track exists.
+
+Use CC → Find online to pick a different result or language. A working subtitle stays visible until the new file parses. Automatic selection prioritizes hash matches, skips forced-only files and excludes flagged translations by default. Manual selection can override those filters. Supported previews include SRT, WebVTT and SSA/ASS up to 4 MiB. No automatic check can judge dialogue accuracy or detect every timing mismatch.
+
+## Limitations
+
+Original uses direct play. Quality limits use Jellyfin HLS transcoding and require server permission and a working encoder. If a file cannot direct play, choose a lower quality. The right-side swipe adjusts player volume separately from Android system volume.
+
+Use Subtitles to select an embedded track or a Jellyfin text track. Jellyfin tracks use WebVTT and support selectable delay offsets. Positive delay moves subtitles later. Text size, bottom padding, color and background are adjustable. Bitmap subtitles and some formats depend on decoder support. Offline media is outside this MVP. Playback reports are best-effort while the process is alive.
+
+Use HTTPS outside trusted networks. Plain HTTP exposes credentials and playback tokens in transit. The token is stored in private DataStore preferences, without additional encryption. Logout clears local session preferences. Artwork may remain in the app cache.
+
+## Decoder compatibility
+
+LiteFin uses Media3 with NextLib's FFmpeg extension for devices whose platform decoders cannot handle the source format. Hardware decoding remains preferred for supported formats. Software decoding keeps the original stream but can increase battery and CPU usage. If decoding fails with automatic fallback enabled, LiteFin can request a 720p H.264 transcode. Quality shows the active video resolution and codec. Swipe indicators are temporary percentage readouts.
+
+For a smaller ARM64 build, use `./gradlew assembleOptimized -Parm64Only`. The ABI-specific APK is in app/build/outputs/apk/optimized.

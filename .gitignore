@@ -1,0 +1,12 @@
+.gradle/
+.kotlin/
+.idea/
+.sdk/
+local.properties
+build/
+*.iml
+*.log
+
+# Local build and test artifacts
+build/
+*.log

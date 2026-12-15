@@ -1,0 +1,372 @@
+package dev.litefin.ui.player
+
+import dev.litefin.MainActivity
+import dev.litefin.data.prefs.*
+import android.app.Activity
+import android.media.audiofx.LoudnessEnhancer
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
+import androidx.compose.foundation.*
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.*
+import androidx.lifecycle.*
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.*
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import androidx.media3.ui.PlayerView
+import dev.litefin.data.api.*
+import dev.litefin.ui.screens.*
+import kotlinx.coroutines.*
+import java.util.UUID
+
+@Composable
+fun PlayerScreen(api: Jellyfin, id: String, back: () -> Unit, next: (String) -> Unit, changed: () -> Unit) {
+    val activity = LocalContext.current as Activity
+    DisposableEffect(activity) {
+        val window = activity.window
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        val behavior = bars.systemBarsBehavior
+        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            bars.show(WindowInsetsCompat.Type.systemBars())
+            bars.systemBarsBehavior = behavior
+        }
+    }
+    Box(Modifier.fillMaxSize().background(Color.Black), Alignment.Center) {
+        Load("video", id, { api.detail(id) }) { item ->
+            if (item.Id == id) key(id) { Video(api, item, back, next, changed) }
+        }
+    }
+}
+
+@Composable
+private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) -> Unit, changed: () -> Unit) {
+    val context = LocalContext.current
+    val activity = context as MainActivity
+    val prefs = LocalPreferences.current
+    val c = remember { Controls(prefs, item) }
+    val player = remember {
+        val renderers = object : NextRenderersFactory(context) {
+            override fun buildAudioSink(ctx: android.content.Context, floatOutput: Boolean,
+                                        playbackParams: Boolean): AudioSink? {
+                val sink = super.buildAudioSink(ctx,floatOutput,playbackParams) ?: return null
+                return object : ForwardingAudioSink(sink) {
+                    override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
+                        val time = super.getCurrentPositionUs(sourceEnded)
+                        return if (time == AudioSink.CURRENT_POSITION_NOT_SET) time else time + c.sync * 1000L
+                    }
+                }
+            }
+        }
+        // Media3 prioritizes a fully supported format over a hardware decoder
+        // that reports EXCEEDS_CAPABILITIES. Keep hardware first for ties.
+        renderers.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+        renderers.setEnableDecoderFallback(true)
+        // HLS child playlists and segments need their own authorization.
+        val server = api.base.toHttpUrl()
+        val source = ResolvingDataSource.Factory(DefaultHttpDataSource.Factory()) { spec ->
+            val url = spec.uri.toString().toHttpUrl()
+            if (url.scheme == server.scheme && url.host == server.host && url.port == server.port)
+                spec.withAdditionalHeaders(mapOf("Authorization" to api.authorization))
+            else spec
+        }
+        ExoPlayer.Builder(context, renderers)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(source))
+            .build()
+    }
+    val scope = rememberCoroutineScope()
+    val online = remember(player) { OnlineCaptions(scope, api, item, player, c).also { c.online = it } }
+    var episodes by remember { mutableStateOf(listOf(item)) }
+    var audioSession by remember { mutableIntStateOf(player.audioSessionId) }
+    DisposableEffect(audioSession, c.boost) {
+        val effect = if (audioSession > 0 && c.boost > 0) runCatching {
+            LoudnessEnhancer(audioSession).apply {
+                setTargetGain(c.boost * 100)
+                enabled = true
+            }
+        }.getOrNull() else null
+        onDispose { effect?.release() }
+    }
+    LaunchedEffect(c.sleep) {
+        if (c.sleep > 0) {
+            delay(c.sleep * 60000L)
+            player.pause()
+            c.sleep = 0
+        }
+    }
+    val owner = LocalLifecycleOwner.current
+    var visible by remember { mutableStateOf(true) }
+    var playing by remember { mutableStateOf(false) }
+    var buffering by remember { mutableStateOf(true) }
+    var failed by remember { mutableStateOf(false) }
+    var tracks by remember { mutableStateOf(Tracks.EMPTY) }
+
+    var following by remember { mutableStateOf<Item?>(null) }
+    val start = if (prefs.resume) item.position else 0L
+    var position by remember { mutableLongStateOf(start) }
+    var duration by remember { mutableLongStateOf((item.RunTimeTicks ?: 0) / 10_000) }
+    var drag by remember { mutableStateOf<Float?>(null) }
+    var interaction by remember { mutableIntStateOf(0) }
+    var playId by remember { mutableStateOf(UUID.randomUUID().toString()) }
+    var errorCode by remember { mutableIntStateOf(0) }
+    var resumeAfterError by remember { mutableStateOf(true) }
+    var lastGood by remember { mutableStateOf<Quality?>(null) }
+    var started by remember { mutableStateOf(false) }
+
+    fun report(path: String) {
+        if (started) api.report(path, item.Id, playId, player.currentPosition, !player.playWhenReady,
+            c.quality != Quality.Original, item.sourceId)
+    }
+    fun switch(quality: Quality, audio: Int?) {
+        c.panel = null
+        if (!failed && quality == c.quality && audio == c.audio) return
+        val ms = player.currentPosition
+        val resume = if (failed) resumeAfterError else player.playWhenReady
+        report("/Stopped")
+        started = false
+        failed = false
+        buffering = true
+        c.quality = quality
+        c.audio = if (quality == Quality.Original) null else audio
+        playId = UUID.randomUUID().toString()
+        val url = if (quality == Quality.Original) api.stream(item.Id, item.sourceId)
+            else api.hls(item, quality, playId, audio)
+        player.setMediaItem(MediaItem.fromUri(url), ms)
+        player.playWhenReady = resume
+        player.prepare()
+    }
+    fun seek(ms: Long) {
+        interaction++
+        player.seekTo(ms.coerceIn(0, duration.takeIf { it > 0 } ?: Long.MAX_VALUE))
+        position = player.currentPosition
+    }
+    DisposableEffect(player, owner) {
+        val original = activity.window.attributes.screenBrightness
+        c.brightness = if (original >= 0) original else runCatching {
+            android.provider.Settings.System.getInt(context.contentResolver,
+                android.provider.Settings.System.SCREEN_BRIGHTNESS) / 255f
+        }.getOrDefault(.25f).coerceIn(0f,1f)
+        val listener = object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) { audioSession = audioSessionId }
+            override fun onPlaybackStateChanged(state: Int) {
+                buffering = state == Player.STATE_BUFFERING
+                if (state == Player.STATE_READY) {
+                    lastGood = c.quality
+                    if (player.duration > 0) duration = player.duration
+                    if (!started) {
+                        started = true
+                        report("")
+                    }
+                }
+                if (state == Player.STATE_ENDED) {
+                    if (prefs.autoplay) following?.let { next(it.Id); return }
+                    player.pause()
+                    visible = true
+                }
+            }
+            override fun onPlayerError(error: PlaybackException) {
+                errorCode = error.errorCode
+                resumeAfterError = player.playWhenReady
+                failed = true
+                visible = true
+            }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                playing = isPlaying
+
+            }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady) visible = true
+                report("/Progress")
+            }
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) report("/Progress")
+            }
+            override fun onTracksChanged(newTracks: Tracks) { tracks = newTracks }
+        }
+        val lifecycle = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP ||
+                (event == Lifecycle.Event.ON_PAUSE && !activity.isInPictureInPictureMode)) player.pause()
+        }
+        owner.lifecycle.addObserver(lifecycle)
+        player.addListener(listener)
+        player.volume = c.volume
+        player.setPlaybackSpeed(c.speed)
+        val selection = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, prefs.captions == Captions.Off || c.text != null)
+        prefs.audio.code?.let { selection.setPreferredAudioLanguage(it) }
+        prefs.subtitle.code?.let { selection.setPreferredTextLanguage(it) }
+        if (prefs.captions == Captions.On) selection.setSelectUndeterminedTextLanguage(true)
+        player.trackSelectionParameters = selection.build()
+        val url = if (c.quality == Quality.Original) api.stream(item.Id, item.sourceId)
+            else api.hls(item, c.quality, playId, c.audio)
+        player.setMediaItem(MediaItem.fromUri(url), start)
+        player.playWhenReady = true
+        player.prepare()
+        onDispose {
+            owner.lifecycle.removeObserver(lifecycle)
+            player.removeListener(listener)
+            report("/Stopped")
+            activity.window.attributes = activity.window.attributes.apply { screenBrightness = original }
+            player.release()
+            if (started) changed()
+        }
+    }
+
+    LaunchedEffect(tracks, c.textError, started) {
+        if (started) online.consider(tracks, c.textError)
+    }
+    LaunchedEffect(failed) {
+        if (!failed) return@LaunchedEffect
+        val fallback = recoveryQuality(c.quality, prefs.autoFallback, errorCode)
+            ?: lastGood?.takeIf { prefs.autoFallback && it != c.quality && it != Quality.Original }
+        if (fallback != null) {
+            lastGood = null
+            val from = if (c.quality == Quality.Original) "Direct play" else "${c.quality.height}p"
+            c.message = "$from failed · Trying ${fallback.height}p"
+            switch(fallback, c.audio)
+        }
+    }
+    LaunchedEffect(c.message, buffering) {
+        if (c.message != null && !buffering) {
+            delay(3500)
+            c.message = null
+        }
+    }
+
+    LaunchedEffect(item.Id) {
+        try {
+            if (item.SeriesId != null && item.SeasonId != null) {
+                episodes = withContext(Dispatchers.Default) { api.episodes(item.SeriesId, item.SeasonId) }
+                val index = episodes.indexOfFirst { it.Id == item.Id }
+                following = if (index < 0) null else episodes.getOrNull(index+1)
+                    ?: withContext(Dispatchers.Default) { api.next(item, episodes) }
+            }
+        }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* Next episode is optional. */ }
+    }
+    LaunchedEffect(playing) {
+        while (playing) {
+            delay(10_000)
+            report("/Progress")
+        }
+    }
+    LaunchedEffect(visible, playing, interaction, c.panel, c.adjusting, drag != null) {
+        if (visible && playing && c.panel == null && !c.adjusting && drag == null) {
+            delay(prefs.timeout * 1000L)
+            visible = false
+        }
+    }
+    LaunchedEffect(visible, playing, buffering) {
+        if (visible) position = player.currentPosition
+        while (visible && playing) {
+            position = player.currentPosition
+            delay(500)
+        }
+    }
+
+    val previous = remember(episodes, item.Id) {
+        episodes.getOrNull(episodes.indexOfFirst { it.Id == item.Id } - 1)
+    }
+    val controlsVisible = !activity.pip && (visible || failed)
+    val config = LocalConfiguration.current
+    val minBottom = if (!controlsVisible) 0f else
+        ((if (config.screenWidthDp >= 635) 90f else 113f) / config.screenHeightDp.coerceAtLeast(1)).coerceAtMost(.4f)
+    val captionBottom = maxOf(c.bottom, minBottom)
+    Box(Modifier.fillMaxSize(), Alignment.Center) {
+        val videoView = remember { PlayerView(context).also {
+            it.useController = false
+            it.isHapticFeedbackEnabled = false
+            it.player = player
+        } }
+        DisposableEffect(videoView) { onDispose { videoView.player = null } }
+        LaunchedEffect(c.size, captionBottom, c.yellow, c.background) {
+            videoView.subtitleView?.let { c.style(it, captionBottom) }
+        }
+        AndroidView(factory = { videoView }, modifier = Modifier.fillMaxSize(), update = {
+            it.keepScreenOn = playing
+            it.resizeMode = if (c.zoom) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+            it.subtitleView?.let { view ->
+                view.visibility = if (c.text == null) android.view.View.VISIBLE else android.view.View.GONE
+            }
+        })
+        ServerCaptions(api, item, player, c, captionBottom)
+        if (!activity.pip) {
+            Box(Modifier.fillMaxSize().playerGestures(c,player,activity.window,
+                toggle = { visible = !visible },
+                skip = { delta -> seek(player.currentPosition + delta); visible = true }))
+        }
+        val animate = prefs.animateControls
+        androidx.compose.animation.AnimatedVisibility(
+            visible = controlsVisible,
+            enter = if (animate) fadeIn(tween(135)) + slideInVertically(tween(135)) { it / 60 } else EnterTransition.None,
+            exit = if (animate) fadeOut(tween(105)) else ExitTransition.None
+        ) {
+            BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                0f to Color.Black.copy(alpha = .80f), .35f to Color.Transparent,
+                .68f to Color.Transparent, .87f to Color.Black.copy(alpha = .72f), 1f to Color.Black.copy(alpha = .90f)
+            )).displayCutoutPadding().padding(horizontal = 9.dp)) {
+                val compact = maxWidth < 530.dp
+                val wide = maxWidth >= 635.dp
+                Box(Modifier.align(Alignment.TopCenter)) {
+                    HeaderControls(item,c,compact,back)
+                }
+                when {
+                    failed -> Box(Modifier.align(Alignment.Center)) {
+                        Notice("Playback failed. Try a different quality.") { switch(c.quality,c.audio) }
+                    }
+                    buffering -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
+                    else -> Transport(c,player,playing,compact,
+                        previous, following,next,::seek)
+                }
+                Column(Modifier.align(Alignment.BottomCenter)) {
+                    Timeline(drag?.toLong() ?: position,duration,c,wide,{ drag = it },::seek)
+                }
+            }
+        }
+        if (!activity.pip) {
+            c.message?.let {
+                Text(it, Modifier.align(Alignment.TopCenter).padding(top = 66.dp)
+                    .background(Color.Black.copy(.85f), androidx.compose.foundation.shape.CircleShape)
+                    .padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 13.sp)
+            }
+            GestureIndicator(c)
+            if (c.panel == Panel.Episodes) EpisodeSheet(item,episodes,c,next)
+            else PlayerPanel(c,player,tracks,item,::switch)
+        }
+    }
+}
+
+internal fun time(ms: Long): String {
+    val s = ms.coerceAtLeast(0) / 1000
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60)
+        else "%d:%02d".format(s / 60, s % 60)
+}
+

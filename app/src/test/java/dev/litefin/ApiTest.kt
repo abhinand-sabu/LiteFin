@@ -1,0 +1,77 @@
+package dev.litefin
+
+import dev.litefin.data.api.*
+import dev.litefin.data.prefs.Session
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.*
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.concurrent.TimeUnit
+
+class ApiTest {
+    @Test fun fallbackAndAuth() = runBlocking {
+        MockWebServer().use { primary ->
+            MockWebServer().use { other ->
+                primary.enqueue(MockResponse().setResponseCode(503))
+                other.enqueue(MockResponse().setBody("""{"Id":"abc"}"""))
+                other.enqueue(MockResponse().setBody("""{"AccessToken":"key","User":{"Id":"u"}}"""))
+                val p = normalize(primary.url("/").toString())
+                val s = normalize(other.url("/jf/").toString())
+                val api = connect(p, s, "device")
+                assertEquals(Session(p, s, "u", "key"), api.login(p,s,"me","pass"))
+                assertEquals("/System/Info/Public", primary.takeRequest().path)
+                assertEquals("/jf/System/Info/Public", other.takeRequest().path)
+                val request = other.takeRequest()
+                assertEquals("POST", request.method)
+                assertEquals("/jf/Users/AuthenticateByName", request.path)
+                assertEquals("""MediaBrowser Client="LiteFin", Device="Android", DeviceId="device", Version="0.1"""",
+                    request.getHeader("Authorization"))
+                assertEquals("""{"Username":"me","Pw":"pass"}""", request.body.readUtf8())
+            }
+        }
+    }
+
+    @Test fun qualityAndSubtitles() = runBlocking {
+        MockWebServer().use { server ->
+            val base = normalize(server.url("/").toString())
+            val api = Jellyfin(base,"d",Session(base,"","u","token"))
+            val item = Item(Id = "movie", MediaSources = listOf(Source("src")))
+            val url = java.net.URI(api.hls(item, Quality.HD, "play", 3))
+            assertEquals("/Videos/movie/master.m3u8", url.path)
+            assertTrue(url.query.contains("MaxHeight=720"))
+            assertTrue(url.query.contains("VideoBitRate=4000000"))
+            assertTrue(url.query.contains("AudioStreamIndex=3"))
+            assertTrue(url.query.contains("MediaSourceId=src"))
+            server.enqueue(MockResponse().setBody("WEBVTT"))
+            assertEquals("WEBVTT",api.subtitles(item, 4).decodeToString())
+            assertEquals("/Videos/movie/src/Subtitles/4/Stream.vtt", server.takeRequest().path)
+        }
+    }
+
+    @Test fun progressAndSearch() = runBlocking {
+        MockWebServer().use { server ->
+            val base = normalize(server.url("/").toString())
+            val api = Jellyfin(base,"d",Session(base,"","u","token"))
+            server.enqueue(MockResponse().setBody("""{"Items":[{"Id":"ep","Type":"Episode",
+                "ParentIndexNumber":3,"IndexNumber":1,"UserData":{"PlaybackPositionTicks":12340000}}]}"""))
+            val item = api.search("a & b").single()
+            assertEquals("S03E01", item.code)
+            assertEquals(1234L, item.position)
+            val req = server.takeRequest()
+            assertEquals("a & b",req.requestUrl!!.queryParameter("SearchTerm"))
+            assertTrue(req.getHeader("Authorization")!!.endsWith("Token=\"token\""))
+            assertEquals("$base/Videos/ep/stream?static=true&MediaSourceId=ep&api_key=token",api.stream(item.Id))
+            val paths = listOf("", "/Progress", "/Stopped")
+            paths.forEach {
+                server.enqueue(MockResponse().setResponseCode(204))
+                api.report(it,item.Id,"p",item.position,false)
+            }
+            api.close()
+            paths.forEach {
+                val report = server.takeRequest(3,TimeUnit.SECONDS)!!
+                assertEquals("/Sessions/Playing$it",report.path)
+                assertTrue(report.body.readUtf8().contains("\"PositionTicks\":12340000"))
+            }
+        }
+    }
+}

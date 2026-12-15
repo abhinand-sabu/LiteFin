@@ -1,0 +1,216 @@
+package dev.litefin.data.api
+
+import dev.litefin.data.prefs.Session
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import okhttp3.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+class HttpError(val status: Int) : IOException()
+
+private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+private val http = OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS)
+    .followRedirects(false).build()
+private val probe = http.newBuilder().callTimeout(2, TimeUnit.SECONDS).build()
+
+private suspend fun Call.read() = suspendCancellableCoroutine<String> { result ->
+    result.invokeOnCancellation { cancel() }
+    enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) = result.resumeWithException(e)
+        override fun onResponse(call: Call, response: Response) {
+            try {
+                val text = response.use {
+                    if (!it.isSuccessful) throw HttpError(it.code)
+                    it.body?.string().orEmpty()
+                }
+                result.resume(text)
+            } catch (e: IOException) {
+                result.resumeWithException(e)
+            }
+        }
+    })
+}
+
+fun normalize(input: String): String {
+    val url = input.trim().toHttpUrl()
+    require(url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null)
+    return url.toString().trimEnd('/')
+}
+
+suspend fun connect(primary: String, fallback: String, device: String, session: Session? = null): Jellyfin {
+    for (base in listOf(primary, fallback).filter { it.isNotBlank() }.distinct()) {
+        try {
+            val request = Request.Builder().url("$base/System/Info/Public").build()
+            if (json.decodeFromString<PublicInfo>(probe.newCall(request).read()).Id.isNotBlank())
+                return Jellyfin(base, device, session)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: IOException) {
+            continue
+        } catch (_: IllegalArgumentException) {
+            continue
+        }
+    }
+    throw IOException()
+}
+
+class Jellyfin(val base: String, private val device: String, private val session: Session?) {
+    private val uid get() = requireNotNull(session).user
+    val authorization = """MediaBrowser Client="LiteFin", Device="Android", DeviceId="$device", Version="0.1"""" +
+        (session?.let { """, Token="${it.token}"""" } ?: "")
+
+    private suspend fun request(path: String, body: String? = null): String {
+        val builder = Request.Builder().url("$base/$path").header("Authorization", authorization)
+        if (body != null) builder.post(body.toRequestBody("application/json".toMediaType()))
+        return http.newCall(builder.build()).read()
+    }
+
+    suspend fun login(primary: String, fallback: String, username: String, password: String): Session {
+        val auth = json.decodeFromString<Auth>(request("Users/AuthenticateByName",
+            json.encodeToString(Login(username, password))))
+        return Session(primary, fallback, auth.User.Id, auth.AccessToken)
+    }
+
+    private suspend fun items(path: String) = json.decodeFromString<Items>(request(path)).Items
+
+    suspend fun home(showResume: Boolean = true, showNext: Boolean = true) = coroutineScope {
+        withTimeoutOrNull(1500) { pendingStop?.await() }
+        val resume = async { if (!showResume) emptyList() else items("Users/$uid/Items/Resume?Limit=12&MediaTypes=Video") }
+        val next = async { if (!showNext) emptyList() else items("Shows/NextUp?UserId=$uid&Limit=12") }
+        val libraries = async { items("Users/$uid/Views") }
+        Home(resume.await(), next.await(), libraries.await())
+    }
+
+    suspend fun library(id: String, start: Int): Page {
+        val response = json.decodeFromString<Items>(request(
+            "Users/$uid/Items?ParentId=$id&SortBy=SortName&StartIndex=$start&Limit=60"))
+        return Page(response.Items, response.Items.isNotEmpty() &&
+            (response.TotalRecordCount?.let { start + response.Items.size < it } ?: (response.Items.size == 60)))
+    }
+
+    suspend fun search(term: String): List<Item> {
+        val query = "$base/Users/$uid/Items".toHttpUrl().newBuilder().addQueryParameter("SearchTerm", term)
+            .build().encodedQuery
+        return items("Users/$uid/Items?$query&Recursive=true&IncludeItemTypes=Series,Movie,Episode&Limit=24")
+    }
+
+    suspend fun detail(id: String): Item {
+        withTimeoutOrNull(1500) { pendingStop?.await() }
+        return json.decodeFromString<Item>(request("Users/$uid/Items/$id"))
+    }
+    suspend fun seasons(id: String) = items("Shows/$id/Seasons?UserId=$uid")
+    suspend fun episodes(id: String, season: String) =
+        items("Shows/$id/Episodes?SeasonId=$season&UserId=$uid")
+
+    suspend fun next(item: Item, list: List<Item>): Item? {
+        val series = item.SeriesId ?: return null
+        val season = item.SeasonId ?: return null
+        val index = list.indexOfFirst { it.Id == item.Id }
+        if (index < 0) return null
+        list.getOrNull(index + 1)?.let { return it }
+        val seasons = seasons(series)
+        val current = seasons.indexOfFirst { it.Id == season }
+        if (current < 0) return null
+        for (s in seasons.drop(current + 1)) {
+            episodes(series, s.Id).firstOrNull()?.let { return it }
+        }
+        return null
+    }
+
+    fun image(item: Item, width: Int, backdrop: Boolean): String {
+        val wide = backdrop && !item.BackdropImageTags.isNullOrEmpty()
+        val type = if (wide) "Backdrop/0" else "Primary"
+        val tag = if (wide) item.BackdropImageTags?.firstOrNull() else item.ImageTags?.get("Primary")
+        return "$base/Items/${item.Id}/Images/$type?maxWidth=$width&quality=85&tag=${tag.orEmpty()}"
+    }
+
+    fun stream(id: String, source: String = id) = "$base/Videos/$id/stream?static=true".toHttpUrl()
+        .newBuilder().addQueryParameter("MediaSourceId", source).build()
+        .newBuilder().addQueryParameter("api_key", requireNotNull(session).token).build().toString()
+
+    fun hls(item: Item, quality: Quality, playId: String, audio: Int?): String {
+        val query = "$base/Videos/${item.Id}/master.m3u8".toHttpUrl().newBuilder()
+        mapOf("MediaSourceId" to item.sourceId, "DeviceId" to device, "PlaySessionId" to playId,
+            "VideoCodec" to "h264", "AudioCodec" to "aac", "MaxAudioChannels" to "2",
+            "SegmentContainer" to "ts", "MinSegments" to "1", "EnableAdaptiveBitrateStreaming" to "false",
+            "AllowVideoStreamCopy" to "false", "AllowAudioStreamCopy" to "false",
+            "MaxHeight" to quality.height.toString(), "VideoBitRate" to quality.bitrate.toString(),
+            "AudioBitRate" to "128000", "api_key" to requireNotNull(session).token
+        ).forEach { (k,v) -> query.addQueryParameter(k,v) }
+        if (audio != null) query.addQueryParameter("AudioStreamIndex", audio.toString())
+        return query.build().toString()
+    }
+
+    suspend fun subtitles(item: Item, index: Int) =
+        request("Videos/${item.Id}/${item.sourceId}/Subtitles/$index/Stream.vtt").toByteArray()
+
+    suspend fun findSubtitles(itemId: String, language: String): List<RemoteSubtitle> =
+        withContext(Dispatchers.Default) {
+            require(language.matches(Regex("[a-z]{3}")))
+            val response = request("Items/$itemId/RemoteSearch/Subtitles/$language")
+            rankSubtitles(json.decodeFromString<List<RemoteSubtitle>>(response), language)
+        }
+
+    // GET previews the file in this player. POST would change the shared library.
+    suspend fun subtitleFile(result: RemoteSubtitle): ByteArray = withContext(Dispatchers.IO) {
+        require(result.supported && result.Id !in listOf("", ".", ".."))
+        val url = "$base/Providers/Subtitles/Subtitles".toHttpUrl().newBuilder()
+            .addPathSegment(result.Id).build()
+        val call = http.newCall(Request.Builder().url(url).header("Authorization", authorization).build())
+        suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        val bytes = response.use {
+                            if (!it.isSuccessful) throw HttpError(it.code)
+                            val source = it.body?.source() ?: throw IOException()
+                            if (source.request(4L * 1024 * 1024 + 1)) throw IOException("Subtitle too large")
+                            source.readByteArray()
+                        }
+                        continuation.resume(bytes)
+                    } catch (e: IOException) { continuation.resumeWithException(e) }
+                }
+            })
+        }
+    }
+
+    // A single consumer preserves event order even after the player screen is disposed.
+    private data class Event(val path: String, val report: Report, val done: CompletableDeferred<Unit>?)
+    @Volatile private var pendingStop: CompletableDeferred<Unit>? = null
+    private val reports by lazy {
+        Channel<Event>(Channel.UNLIMITED).also { queue ->
+            CoroutineScope(Dispatchers.IO).launch {
+                for ((path, event, done) in queue) {
+                    try {
+                        request("Sessions/Playing$path", json.encodeToString(event))
+                    } catch (_: IOException) {
+                        // A disconnected server must not interrupt local playback.
+                    } finally {
+                        done?.complete(Unit)
+                    }
+                }
+            }
+        }
+    }
+
+    fun report(path: String, id: String, playId: String, ms: Long, paused: Boolean,
+               transcode: Boolean = false, source: String = id) {
+        val done = if (path == "/Stopped") CompletableDeferred<Unit>() else null
+        if (done != null) pendingStop = done
+        val event = Event(path, Report(id, source, playId, ms.coerceAtLeast(0) * 10_000, paused,
+            PlayMethod = if (transcode) "Transcode" else "DirectPlay"), done)
+        if (reports.trySend(event).isFailure) done?.complete(Unit)
+    }
+
+    fun close() { reports.close() }
+}

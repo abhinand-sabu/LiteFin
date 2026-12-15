@@ -1,0 +1,187 @@
+package dev.litefin.ui.screens
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import dev.litefin.data.prefs.*
+import dev.litefin.data.api.*
+import kotlinx.coroutines.delay
+
+@Composable
+fun HomeScreen(api: Jellyfin, revision: Int, open: (Item) -> Unit, library: (String) -> Unit,
+               search: () -> Unit, settings: () -> Unit) {
+    val prefs = LocalPreferences.current
+    Column(safe) {
+        Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp, 8.dp, 12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Brand()
+            Spacer(Modifier.weight(1f))
+            IconButton(search) { Icon(Icons.Default.Search, "Search") }
+            IconButton(settings) { Icon(Icons.Default.Settings, "Settings") }
+        }
+        Load("home", Triple(revision, prefs.resumeRow, prefs.nextRow),
+            { api.home(prefs.resumeRow, prefs.nextRow) }) { home ->
+            LazyColumn {
+                fun LazyListScope.libraries() = item("libraries") {
+                    Shelf(api, "My Libraries", home.libraries) { library(it.Id) }
+                }
+                if (prefs.librariesFirst) libraries()
+                if (prefs.resumeRow && (!prefs.hideEmpty || home.resume.isNotEmpty()))
+                    item("resume") { Shelf(api, "Continue Watching", home.resume, open) }
+                if (prefs.nextRow && (!prefs.hideEmpty || home.next.isNotEmpty()))
+                    item("next") { Shelf(api, "Next Up", home.next, open) }
+                if (!prefs.librariesFirst) libraries()
+            }
+        }
+    }
+}
+
+@Composable
+private fun Shelf(api: Jellyfin, title: String, list: List<Item>, open: (Item) -> Unit) {
+    Text(title, Modifier.padding(16.dp, 12.dp), fontWeight = FontWeight.Bold, fontSize = 20.sp)
+    if (list.isEmpty()) Notice("Nothing here yet")
+    LazyRow(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        items(list, key = { it.Id }) {
+            Box(Modifier.width(204.dp)) { Tile(api, it, true, open) }
+        }
+    }
+}
+
+@Composable
+fun SearchScreen(api: Jellyfin, open: (Item) -> Unit, back: () -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    Column(safe) {
+        Header("Search", back)
+        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+            singleLine = true, placeholder = { Text("Movies, series and episodes") },
+            leadingIcon = { Icon(Icons.Default.Search, null) }, shape = RoundedCornerShape(16.dp))
+        val term = query.trim()
+        Load("search", term, {
+            if (term.isEmpty()) emptyList() else {
+                delay(350)
+                api.search(term)
+            }
+        }) { results ->
+            if (term.isNotEmpty() && results.isEmpty()) Notice("No results")
+            key(term) { Posters(api, results, open) }
+        }
+    }
+}
+
+@Composable
+fun LibraryScreen(api: Jellyfin, id: String, open: (Item) -> Unit, back: () -> Unit) {
+    val model = viewModel<ContentModel<Page>>()
+    fun load() {
+        val existing = model.value?.list.orEmpty()
+        model.load(id, true) {
+            val page = api.library(id, existing.size)
+            Page(existing + page.list, page.more)
+        }
+    }
+    LaunchedEffect(id) { if (model.value == null && !model.loading) load() }
+    Column(safe) {
+        Header("Library", back)
+        val page = model.value
+        Posters(api, page?.list.orEmpty(), open) {
+            val error = model.error
+            when {
+                error != null -> Notice(error, ::load)
+                model.loading -> Notice("Loading…")
+                page?.more == true -> LaunchedEffect(page.list.size) { load() }
+                page?.list?.isEmpty() == true -> Notice("This library is empty")
+            }
+        }
+    }
+}
+
+@Composable
+private fun Posters(api: Jellyfin, list: List<Item>, open: (Item) -> Unit, footer: @Composable () -> Unit = {}) {
+    LazyVerticalGrid(GridCells.Fixed(LocalPreferences.current.columns), contentPadding = PaddingValues(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        items(list, key = { it.Id }) { Tile(api, it, false, open) }
+        item(span = { GridItemSpan(maxLineSpan) }) { footer() }
+    }
+}
+
+@Composable
+fun DetailScreen(api: Jellyfin, id: String, revision: Int, play: (String) -> Unit, back: () -> Unit) {
+    Column(safe) {
+        Header("", back)
+        Load("detail", revision, { api.detail(id) }) { item ->
+            if (item.Type == "Series") {
+                Load("seasons", id, { api.seasons(id) }) { seasons ->
+                    var selected by rememberSaveable { mutableStateOf(seasons.firstOrNull()?.Id) }
+                    val season = selected
+                    Load("episodes", season to revision, {
+                        if (season == null) emptyList() else api.episodes(id, season)
+                    }) { episodes ->
+                        val state = rememberLazyListState()
+                        LazyColumn(state = state, contentPadding = PaddingValues(horizontal = 16.dp)) {
+                            item { Hero(api, item) }
+                            item {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(seasons) { s ->
+                                        FilterChip(selected == s.Id, { selected = s.Id }, { Text(s.Name) })
+                                    }
+                                }
+                            }
+                            if (episodes.isEmpty()) item { Notice("No episodes available") }
+                            items(episodes, key = { it.Id }) { ep ->
+                                Row(Modifier.fillMaxWidth().clickable { play(ep.Id) }.padding(vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Artwork(api, ep, Modifier.width(124.dp).aspectRatio(1.77f))
+                                    Column(Modifier.padding(start = 12.dp)) {
+                                        Text("${ep.code}   ${ep.minutes}", color = accent, fontSize = 12.sp)
+                                        Text(ep.Name, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                            fontWeight = FontWeight.Medium)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+                    Hero(api, item)
+                    Button({ play(id) }, Modifier.fillMaxWidth().height(52.dp)) {
+                        Icon(Icons.Default.PlayArrow, null)
+                        Text(if (item.position > 0) "Resume" else "Play")
+                    }
+                    Spacer(Modifier.height(24.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Hero(api: Jellyfin, item: Item) {
+    Artwork(api, item, Modifier.fillMaxWidth().aspectRatio(1.78f), 960, true)
+    Text(item.Name, Modifier.padding(top = 16.dp), fontSize = 28.sp, fontWeight = FontWeight.Bold, lineHeight = 32.sp)
+    Text(listOfNotNull(item.ProductionYear?.toString(), item.minutes.takeIf { it.isNotBlank() })
+        .joinToString("  •  "), color = accent)
+    Text(item.Overview.orEmpty(), Modifier.padding(vertical = 14.dp), color = muted, lineHeight = 22.sp)
+}

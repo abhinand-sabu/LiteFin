@@ -1,0 +1,117 @@
+package dev.litefin
+
+import android.app.Application
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import androidx.compose.ui.platform.LocalContext
+import dev.litefin.data.prefs.*
+import androidx.compose.ui.Alignment
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.SystemBarStyle
+import androidx.compose.animation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.compose.*
+import coil.*
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
+import dev.litefin.data.api.*
+import dev.litefin.ui.player.PlayerScreen
+import dev.litefin.ui.screens.*
+import dev.litefin.ui.theme.LiteTheme
+
+class LiteFin : Application(), ImageLoaderFactory {
+    override fun newImageLoader() = ImageLoader.Builder(this)
+        .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.18).build() }
+        .diskCache { DiskCache.Builder().directory(cacheDir.resolve("art")).maxSizeBytes(192L * 1024 * 1024).build() }
+        .respectCacheHeaders(false).crossfade(false).build()
+}
+
+class MainActivity : ComponentActivity() {
+    var pip by mutableStateOf(false)
+        private set
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pip = isInPictureInPictureMode
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK)
+        )
+        window.decorView.isHapticFeedbackEnabled = false
+        setContent {
+            val session = viewModel<SessionModel>()
+            CompositionLocalProvider(LocalPreferences provides session.preferences) {
+                LiteTheme { App(session) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun App(session: SessionModel) {
+    if (session.restoring) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Brand() }
+        return
+    }
+    val activity = LocalContext.current as Activity
+    val api = session.api
+    val nav = key(api) { rememberNavController() }
+    val currentEntry by nav.currentBackStackEntryAsState()
+    val fullscreen = api != null && currentEntry?.destination?.route == "play/{id}"
+    val orientation = if (fullscreen) session.preferences.playback else session.preferences.browsing
+    LaunchedEffect(orientation) {
+        activity.requestedOrientation = when (orientation) {
+            Orientation.Landscape -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            Orientation.Portrait -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            Orientation.System -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+    if (api == null) {
+        LoginScreen(session)
+        return
+    }
+    key(api) {
+        var revision by remember { mutableIntStateOf(0) }
+        val play: (String) -> Unit = { nav.navigate("play/$it") }
+        val open: (Item) -> Unit = {
+            when (it.Type) {
+                "CollectionFolder", "Folder", "UserView", "BoxSet" -> nav.navigate("library/${it.Id}")
+                "Episode" -> play(it.Id)
+                "Season" -> nav.navigate("detail/${it.SeriesId ?: it.Id}")
+                else -> nav.navigate("detail/${it.Id}")
+            }
+        }
+        val back: () -> Unit = { nav.popBackStack() }
+        NavHost(nav, "home", Modifier.fillMaxSize(), enterTransition = { EnterTransition.None },
+            exitTransition = { ExitTransition.None }) {
+            composable("home") {
+                HomeScreen(api, revision, open, { nav.navigate("library/$it") },
+                    { nav.navigate("search") }, { nav.navigate("settings") })
+            }
+            composable("settings") {
+                SettingsHome(api, session, { nav.navigate("settings/$it") }, back)
+            }
+            composable("settings/{group}") {
+                SettingsPage(it.arguments!!.getString("group")!!, api, session, back)
+            }
+            composable("search") { SearchScreen(api, open, back) }
+            composable("library/{id}") { LibraryScreen(api, it.arguments!!.getString("id")!!, open, back) }
+            composable("detail/{id}") { DetailScreen(api, it.arguments!!.getString("id")!!, revision, play, back) }
+            composable("play/{id}") {
+                var current by rememberSaveable { mutableStateOf(it.arguments!!.getString("id")!!) }
+                PlayerScreen(api, current, back, { next -> current = next }, { revision++ })
+            }
+        }
+    }
+}
