@@ -8,6 +8,7 @@ import dev.litefin.data.prefs.*
 import kotlinx.coroutines.*
 
 private fun Exception.messageForUser() = when {
+    this is java.security.GeneralSecurityException -> "Saved credentials unavailable. Please sign in again."
     this is HttpError && status == 401 -> "Sign-in failed or session expired. Check your credentials."
     this is HttpError -> "Server returned HTTP $status."
     this is IllegalArgumentException && this !is kotlinx.serialization.SerializationException ->
@@ -22,6 +23,17 @@ class SessionModel(app: Application) : AndroidViewModel(app) {
     var busy by mutableStateOf(true)
     var error by mutableStateOf<String?>(null)
     var saved by mutableStateOf<Session?>(null)
+
+    var offline by mutableStateOf(false)
+        private set
+
+    private fun useServer(server: Jellyfin, disconnected: Boolean = false) {
+        val sync = ProgressSync(getApplication(), server.account)
+        server.sync = sync
+        sync.schedule()
+        offline = disconnected
+        api = server
+    }
 
     var restoring by mutableStateOf(true)
         private set
@@ -53,7 +65,11 @@ class SessionModel(app: Application) : AndroidViewModel(app) {
         restoring = true
         preferences = store.preferences()
         saved = store.read()
-        saved?.let { api = connect(it.primary, it.fallback, store.deviceId(), it) }
+        saved?.let {
+            val device = store.deviceId()
+            try { useServer(connect(it.primary, it.fallback, device, it)) }
+            catch (_: java.io.IOException) { useServer(Jellyfin(it.primary, device, it), true) }
+        }
     }
 
     fun login(url: String, secondary: String, name: String, password: String) = runTask {
@@ -64,10 +80,11 @@ class SessionModel(app: Application) : AndroidViewModel(app) {
         val session = server.login(primary, fallback, name.trim(), password)
         store.save(session)
         saved = session
-        api = Jellyfin(server.base, device, session)
+        useServer(Jellyfin(server.base, device, session))
     }
 
     fun logout() = runTask {
+        saved?.let { androidx.work.WorkManager.getInstance(getApplication()).cancelAllWorkByTag("files.${it.account}") }
         store.save(null)
         api?.close()
         api = null

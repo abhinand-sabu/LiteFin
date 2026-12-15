@@ -45,7 +45,7 @@ private fun Group.matches(query: String): Boolean {
         Group.Audio -> "volume language sound"
         Group.Text -> "captions CC track language bold background outline size height yellow color"
         Group.Online -> "search provider automatic match language download translations captions"
-        Group.Storage -> "resolution size image data saver cache thumbnail poster"
+        Group.Storage -> "downloads folder sd card resolution size image data saver cache thumbnail poster"
     }
     return query.trim().split(" ").all { "$title $options".contains(it, ignoreCase = true) }
 }
@@ -124,11 +124,11 @@ fun SettingsHome(api: Jellyfin, model: SessionModel, open: (String) -> Unit, bac
                 Link(Group.Online, "${p.searchLanguage.label} · ${p.online.label}")
             }
             Label("Device")
-            Block { Link(Group.Storage, "${p.artwork.label} · Manage cache") }
+            Block { Link(Group.Storage, "${p.artwork.label} · Downloads and cache") }
             TextButton({ reset = true }, Modifier.align(Alignment.CenterHorizontally).padding(vertical = 12.dp)) {
                 Text("Restore default settings")
             }
-            Text("LiteFin  0.1", Modifier.align(Alignment.CenterHorizontally).padding(bottom = 26.dp),
+            Text("LiteFin  v${dev.litefin.BuildConfig.VERSION_NAME}", Modifier.align(Alignment.CenterHorizontally).padding(bottom = 26.dp),
                 fontSize = 12.sp, color = muted)
         }
     }
@@ -176,7 +176,7 @@ private fun <T> Pick(title: String, value: T, choices: List<T>, label: (T) -> St
 }
 
 @Composable
-fun SettingsPage(name: String, api: Jellyfin, model: SessionModel, back: () -> Unit) {
+fun SettingsPage(name: String, api: Jellyfin, model: SessionModel, back: () -> Unit, downloads: () -> Unit) {
     val group = Group.valueOf(name)
     val p = LocalPreferences.current
     fun save(value: Preferences) = model.update(value)
@@ -357,7 +357,13 @@ fun SettingsPage(name: String, api: Jellyfin, model: SessionModel, back: () -> U
                         Toggle("Dark background", p.background) { save(p.copy(background = it)) }
                     }
                 }
-                Group.Storage -> Storage(p, ::save)
+                Group.Storage -> {
+                    Label("Offline video")
+                    Block {
+                        TextButton(downloads, Modifier.fillMaxWidth()) { Text("Downloads and save folder") }
+                    }
+                    Storage(p, ::save)
+                }
             }
             model.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Spacer(Modifier.height(36.dp))

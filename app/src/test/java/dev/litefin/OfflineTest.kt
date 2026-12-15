@@ -1,0 +1,39 @@
+package dev.litefin
+
+import com.google.crypto.tink.subtle.AesGcmJce
+import dev.litefin.data.api.shouldReplay
+import dev.litefin.data.download.fileName
+import dev.litefin.data.prefs.*
+import org.junit.Assert.*
+import org.junit.Test
+import java.security.GeneralSecurityException
+import java.time.Instant
+
+class OfflineTest {
+    @Test fun tokenIsRandomizedAuthenticatedAndBoundToAccountAndHosts() {
+        val cipher = TokenCipher(AesGcmJce(ByteArray(32)))
+        val s = Session("https://one", "https://two", "u", "test-secret")
+        val v = cipher.seal(s)
+        assertNotEquals(v, cipher.seal(s))
+        assertEquals(s.token, cipher.open(s, v))
+        for (wrong in listOf(s.copy(user="x"), s.copy(primary="https://other"), s.copy(fallback=""))) {
+            assertThrows(GeneralSecurityException::class.java) { cipher.open(wrong, v) }
+        }
+        assertThrows(GeneralSecurityException::class.java) {
+            cipher.open(s, (if (v[0] == 'A') "B" else "A") + v.drop(1))
+        }
+    }
+
+    @Test fun newerServerPlaybackWins() {
+        val saved = Instant.parse("2025-03-01T00:00:00Z").toEpochMilli()
+        assertTrue(shouldReplay(saved, null))
+        assertTrue(shouldReplay(saved, "2025-02-28T23:55:00Z"))
+        assertFalse(shouldReplay(saved, "2025-03-01T00:05:00Z"))
+    }
+
+    @Test fun filenamesAreBoundedAndCannotEscapeFolder() {
+        assertEquals("Video.mp4", fileName("..", "mp4"))
+        assertFalse(fileName("../a/b", "mkv").contains('/'))
+        assertEquals(60, fileName("a".repeat(500), "mkv").length)
+    }
+}

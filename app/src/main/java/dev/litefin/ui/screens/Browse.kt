@@ -31,7 +31,7 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun HomeScreen(api: Jellyfin, revision: Int, open: (Item) -> Unit, library: (String) -> Unit,
-               search: () -> Unit, settings: () -> Unit) {
+               search: () -> Unit, settings: () -> Unit, downloads: () -> Unit) {
     val prefs = LocalPreferences.current
     var manualRefresh by rememberSaveable { mutableIntStateOf(0) }
     Column(safe) {
@@ -39,6 +39,7 @@ fun HomeScreen(api: Jellyfin, revision: Int, open: (Item) -> Unit, library: (Str
             verticalAlignment = Alignment.CenterVertically) {
             Brand()
             Spacer(Modifier.weight(1f))
+            DownloadButton(downloads)
             IconButton({ manualRefresh++ }) { Icon(Icons.Default.Refresh, "Refresh") }
             IconButton(search) { Icon(Icons.Default.Search, "Search") }
             IconButton(settings) { Icon(Icons.Default.Settings, "Settings") }
@@ -136,7 +137,7 @@ private fun Posters(api: Jellyfin, list: List<Item>, open: (Item) -> Unit, foote
 }
 
 @Composable
-fun DetailScreen(api: Jellyfin, id: String, revision: Int, play: (String) -> Unit, back: () -> Unit) {
+fun DetailScreen(api: Jellyfin, id: String, revision: Int, play: (String) -> Unit, back: () -> Unit, download: (String) -> Unit) {
     Column(safe) {
         Header("", back)
         Load("detail", revision, { api.detail(id) }) { item ->
@@ -162,11 +163,12 @@ fun DetailScreen(api: Jellyfin, id: String, revision: Int, play: (String) -> Uni
                                 Row(Modifier.fillMaxWidth().clickable { play(ep.Id) }.padding(vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
                                     Artwork(api, ep, Modifier.width(124.dp).aspectRatio(1.77f))
-                                    Column(Modifier.padding(start = 12.dp)) {
+                                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
                                         Text("${ep.code}   ${ep.minutes}", color = accent, fontSize = 12.sp)
                                         Text(ep.Name, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                             fontWeight = FontWeight.Medium)
                                     }
+                                    DownloadButton { download(ep.Id) }
                                 }
                             }
                         }
@@ -179,6 +181,7 @@ fun DetailScreen(api: Jellyfin, id: String, revision: Int, play: (String) -> Uni
                         Icon(Icons.Default.PlayArrow, null)
                         Text(if (item.position > 0) "Resume" else "Play")
                     }
+                    OutlinedButton({ download(id) }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Download") }
                     Spacer(Modifier.height(24.dp))
                 }
             }

@@ -3,7 +3,7 @@ package dev.litefin.data.api
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class UserData(val PlaybackPositionTicks: Long = 0, val Played: Boolean = false)
+data class UserData(val PlaybackPositionTicks: Long = 0, val Played: Boolean = false, val LastPlayedDate: String? = null)
 
 @Serializable
 data class Stream(
@@ -35,6 +35,7 @@ data class Item(
     val Id: String,
     val Name: String = "",
     val Type: String = "",
+    val Container: String? = null,
     val CollectionType: String? = null,
     val Overview: String? = null,
     val ProductionYear: Int? = null,
@@ -70,3 +71,8 @@ data class Item(
 
 data class Home(val resume: List<Item>, val next: List<Item>, val libraries: List<Item>)
 data class Page(val list: List<Item>, val more: Boolean)
+
+@Serializable internal data class DownloadUser(val Policy: DownloadPolicy)
+@Serializable internal data class DownloadPolicy(
+    val EnableContentDownloading: Boolean = false, val EnableVideoPlaybackTranscoding: Boolean = false
+)

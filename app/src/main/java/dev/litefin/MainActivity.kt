@@ -100,7 +100,7 @@ private fun App(session: SessionModel) {
     val api = session.api
     val nav = key(api) { rememberNavController() }
     val currentEntry by nav.currentBackStackEntryAsState()
-    val fullscreen = api != null && currentEntry?.destination?.route == "play/{id}"
+    val fullscreen = api != null && currentEntry?.destination?.route in listOf("play/{id}", "offline/{id}")
     val orientation = if (fullscreen) session.preferences.playback else session.preferences.browsing
     LaunchedEffect(orientation) {
         activity.requestedOrientation = when (orientation) {
@@ -116,6 +116,7 @@ private fun App(session: SessionModel) {
     key(api) {
         var revision by remember { mutableIntStateOf(0) }
         val play: (String) -> Unit = { nav.navigate("play/$it") }
+        val local: (String) -> Unit = { nav.navigate("offline/$it") }
         val open: (Item) -> Unit = {
             when (it.Type) {
                 "CollectionFolder", "Folder", "UserView", "BoxSet" -> nav.navigate("library/${it.Id}")
@@ -128,8 +129,14 @@ private fun App(session: SessionModel) {
         NavHost(nav, "home", Modifier.fillMaxSize(), enterTransition = { EnterTransition.None },
             exitTransition = { ExitTransition.None }) {
             composable("home") {
-                HomeScreen(api, revision, open, { nav.navigate("library/$it") },
-                    { nav.navigate("search") }, { nav.navigate("settings") })
+                if (session.offline) DownloadsScreen(api, null, local, { activity.finish() }, session)
+                else HomeScreen(api, revision, open, { nav.navigate("library/$it") },
+                    { nav.navigate("search") }, { nav.navigate("settings") }, { nav.navigate("downloads") })
+            }
+            composable("downloads") { DownloadsScreen(api, null, local, back) }
+            composable("save/{id}") { DownloadsScreen(api, it.arguments!!.getString("id"), local, back) }
+            composable("offline/{id}") {
+                PlayerScreen(api, it.arguments!!.getString("id")!!, back, {}, { revision++ }, true)
             }
             composable("settings",
                 enterTransition = { fadeIn(androidx.compose.animation.core.tween(110)) },
@@ -138,11 +145,11 @@ private fun App(session: SessionModel) {
                 SettingsHome(api, session, { nav.navigate("settings/$it") }, back)
             }
             composable("settings/{group}") {
-                SettingsPage(it.arguments!!.getString("group")!!, api, session, back)
+                SettingsPage(it.arguments!!.getString("group")!!, api, session, back) { nav.navigate("downloads") }
             }
             composable("search") { SearchScreen(api, open, back) }
             composable("library/{id}") { LibraryScreen(api, it.arguments!!.getString("id")!!, open, back) }
-            composable("detail/{id}") { DetailScreen(api, it.arguments!!.getString("id")!!, revision, play, back) }
+            composable("detail/{id}") { DetailScreen(api, it.arguments!!.getString("id")!!, revision, play, back) { id -> nav.navigate("save/$id") } }
             composable("play/{id}") {
                 var current by rememberSaveable { mutableStateOf(it.arguments!!.getString("id")!!) }
                 PlayerScreen(api, current, back, { next -> current = next }, { revision++ })

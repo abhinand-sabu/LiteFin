@@ -144,7 +144,7 @@ internal fun HeaderControls(item: Item, c: Controls, compact: Boolean, captionsA
                 activity.enterPictureInPictureMode(params)
             }
         }
-        if (item.SeriesId != null) Tool(Symbol.List) { c.panel = Panel.Episodes }
+        if (!c.local && item.SeriesId != null) Tool(Symbol.List) { c.panel = Panel.Episodes }
         Tool(Symbol.Audio) { c.panel = Panel.Audio }
         Tool(Symbol.CC, active = captionsActive) { c.panel = Panel.Text }
     }
@@ -195,7 +195,7 @@ internal fun Shortcuts(c: Controls) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            Action(Symbol.Quality, if (c.quality == Quality.Original) "Original" else "${c.quality.height}p") {
+            Action(Symbol.Quality, if (c.local) "Offline" else if (c.quality == Quality.Original) "Original" else "${c.quality.height}p") {
                 c.panel = Panel.Quality
             }
             Action(Symbol.Speed, "${c.speed}×") { c.panel = Panel.Speed }

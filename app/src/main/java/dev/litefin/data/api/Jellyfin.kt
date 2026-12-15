@@ -1,6 +1,7 @@
 package dev.litefin.data.api
 
-import dev.litefin.data.prefs.Session
+import dev.litefin.data.prefs.*
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.encodeToString
@@ -64,7 +65,7 @@ suspend fun connect(primary: String, fallback: String, device: String, session: 
 
 class Jellyfin(val base: String, private val device: String, private val session: Session?) {
     private val uid get() = requireNotNull(session).user
-    val authorization = """MediaBrowser Client="LiteFin", Device="Android", DeviceId="$device", Version="0.1"""" +
+    val authorization = """MediaBrowser Client="LiteFin", Device="Android", DeviceId="$device", Version="${dev.litefin.BuildConfig.VERSION_NAME}"""" +
         (session?.let { """, Token="${it.token}"""" } ?: "")
 
     private suspend fun request(path: String, body: String? = null): String {
@@ -159,6 +160,23 @@ class Jellyfin(val base: String, private val device: String, private val session
         .newBuilder().addQueryParameter("MediaSourceId", source).build()
         .newBuilder().addQueryParameter("api_key", requireNotNull(session).token).build().toString()
 
+    internal suspend fun canConvertDownload(): Boolean {
+        val policy = json.decodeFromString<DownloadUser>(request("Users/Me")).Policy
+        return policy.EnableContentDownloading && policy.EnableVideoPlaybackTranscoding
+    }
+
+    internal fun convertedUrl(item: Item, quality: Quality, playId: String): String {
+        require(quality != Quality.Original)
+        val url = "$base/Videos/${item.Id}/stream.ts".toHttpUrl().newBuilder()
+        mapOf("Static" to "false", "DeviceId" to device, "MediaSourceId" to item.sourceId,
+            "PlaySessionId" to playId, "VideoCodec" to "h264", "AudioCodec" to "aac",
+            "MaxAudioChannels" to "2", "MaxVideoBitDepth" to "8", "AllowVideoStreamCopy" to "false",
+            "AllowAudioStreamCopy" to "false", "MaxHeight" to quality.height.toString(),
+            "VideoBitRate" to quality.bitrate.toString(), "AudioBitRate" to "128000"
+        ).forEach { (key, value) -> url.addQueryParameter(key, value) }
+        return url.build().toString()
+    }
+
     fun hls(item: Item, quality: Quality, playId: String, audio: Int?): String {
         val query = "$base/Videos/${item.Id}/master.m3u8".toHttpUrl().newBuilder()
         mapOf("MediaSourceId" to item.sourceId, "DeviceId" to device, "PlaySessionId" to playId,
@@ -208,30 +226,46 @@ class Jellyfin(val base: String, private val device: String, private val session
     }
 
     // A single consumer preserves event order even after the player screen is disposed.
-    private data class Event(val path: String, val report: Report, val done: CompletableDeferred<Unit>?)
+    private data class Event(val path: String, val report: Report, val done: CompletableDeferred<Unit>?, val local: Boolean)
     @Volatile private var pendingStop: CompletableDeferred<Unit>? = null
+    internal val account get() = requireNotNull(session).account
+    internal var sync: ProgressSync? = null
+    internal suspend fun sendReport(path: String, event: Report) {
+        request("Sessions/Playing$path", json.encodeToString(event))
+    }
+
+    // Persist independently of slow or unavailable servers.
     private val reports by lazy {
         Channel<Event>(Channel.UNLIMITED).also { queue ->
-            CoroutineScope(Dispatchers.IO).launch {
-                for ((path, event, done) in queue) {
+            val outgoing = Channel<Event>(Channel.UNLIMITED)
+            val scope = CoroutineScope(Dispatchers.IO)
+            scope.launch {
+                for (event in queue) {
+                    try { sync?.checkpoint(event.report, event.path) }
+                    catch (_: IOException) { /* Still try live reporting if storage is full. */ }
+                    if (event.local) event.done?.complete(Unit) else outgoing.send(event)
+                }
+                outgoing.close()
+            }
+            scope.launch {
+                for ((path, event, done) in outgoing) {
                     try {
-                        request("Sessions/Playing$path", json.encodeToString(event))
+                        ProgressSync.network.withLock { sendReport(path, event) }
+                        if (done != null) sync?.acknowledge(event)
                     } catch (_: IOException) {
-                        // A disconnected server must not interrupt local playback.
-                    } finally {
-                        done?.complete(Unit)
-                    }
+                        // The worker retries the last position.
+                    } finally { done?.complete(Unit) }
                 }
             }
         }
     }
 
     fun report(path: String, id: String, playId: String, ms: Long, paused: Boolean,
-               transcode: Boolean = false, source: String = id) {
+               transcode: Boolean = false, source: String = id, local: Boolean = false) {
         val done = if (path == "/Stopped") CompletableDeferred<Unit>() else null
         if (done != null) pendingStop = done
         val event = Event(path, Report(id, source, playId, ms.coerceAtLeast(0) * 10_000, paused,
-            PlayMethod = if (transcode) "Transcode" else "DirectPlay"), done)
+            PlayMethod = if (transcode) "Transcode" else "DirectPlay"), done, local)
         if (reports.trySend(event).isFailure) done?.complete(Unit)
     }
 

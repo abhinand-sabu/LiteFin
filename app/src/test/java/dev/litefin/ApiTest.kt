@@ -45,7 +45,7 @@ class ApiTest {
                 val request = other.takeRequest()
                 assertEquals("POST", request.method)
                 assertEquals("/jf/Users/AuthenticateByName", request.path)
-                assertEquals("""MediaBrowser Client="LiteFin", Device="Android", DeviceId="device", Version="0.1"""",
+                assertEquals("""MediaBrowser Client="LiteFin", Device="Android", DeviceId="device", Version="${BuildConfig.VERSION_NAME}"""",
                     request.getHeader("Authorization"))
                 assertEquals("""{"Username":"me","Pw":"pass"}""", request.body.readUtf8())
             }

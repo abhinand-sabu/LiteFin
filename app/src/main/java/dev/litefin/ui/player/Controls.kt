@@ -29,7 +29,7 @@ internal enum class Panel(val label: String) {
 internal fun Item.textTracks() = streams.filter { it.Type == "Subtitle" &&
     (it.IsTextSubtitleStream == true || it.Codec in listOf("srt","subrip","ass","ssa","webvtt","mov_text")) }
 
-internal class Controls(val prefs: Preferences, item: Item) {
+internal class Controls(val prefs: Preferences, item: Item, val local: Boolean = false) {
     var message by mutableStateOf<String?>(null)
     var decoderName by mutableStateOf<String?>(null)
     var brightness by mutableFloatStateOf(.25f)
@@ -46,7 +46,7 @@ internal class Controls(val prefs: Preferences, item: Item) {
     var speeding by mutableStateOf(false)
     var speed by mutableFloatStateOf(prefs.speed)
     var zoom by mutableStateOf(prefs.zoom)
-    var text by mutableStateOf(if (prefs.captions == Captions.On) {
+    var text by mutableStateOf(if (!local && prefs.captions == Captions.On) {
         val tracks = item.textTracks()
         tracks.find { prefs.subtitle.matches(it.Language) } ?: tracks.firstOrNull()
     } else null)
@@ -195,7 +195,7 @@ internal fun MenuContent(c: Controls, player: Player, tracks: Tracks, item: Item
                 }
             }
             Panel.Text -> {
-                TextButton({
+                if (!c.local) TextButton({
                     c.panel = Panel.Online
                     if (online.results.isEmpty() && !online.busy) online.search(online.language)
                 }, Modifier.fillMaxWidth()) {
@@ -205,7 +205,7 @@ internal fun MenuContent(c: Controls, player: Player, tracks: Tracks, item: Item
                 online.active?.let { Choice(it.Name ?: "Online track", true) { c.panel = Panel.Online } }
                 Section("Tracks")
                 NativeTracks(player, tracks, C.TRACK_TYPE_TEXT, c)
-                val available = item.textTracks()
+                val available = if (c.local) emptyList() else item.textTracks()
                 available.forEach { s ->
                     Choice(s.label, c.text == s) {
                         online.useLocal()
@@ -280,10 +280,13 @@ internal fun MenuContent(c: Controls, player: Player, tracks: Tracks, item: Item
                             Modifier.padding(horizontal = 12.dp), color = muted, fontSize = 12.sp)
                     }
                 }
-                Choice("Original · Direct play", c.quality == Quality.Original) { switch(Quality.Original,c.audio) }
-                Section("Jellyfin transcoding")
-                Quality.entries.drop(1).forEach { q ->
-                    Choice("${q.height}p   ·   ${q.title}", c.quality == q) { switch(q,c.audio) }
+                if (c.local) Section("Offline file")
+                else {
+                    Choice("Original · Direct play", c.quality == Quality.Original) { switch(Quality.Original,c.audio) }
+                    Section("Jellyfin transcoding")
+                    Quality.entries.drop(1).forEach { q ->
+                        Choice("${q.height}p   ·   ${q.title}", c.quality == q) { switch(q,c.audio) }
+                    }
                 }
             }
             Panel.Timer -> {

@@ -11,8 +11,8 @@ android {
         applicationId = "dev.litefin"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.3.0"
+        versionCode = 10
+        versionName = "2.0.0"
         if (providers.gradleProperty("arm64Only").isPresent) ndk.abiFilters.add("arm64-v8a")
     }
     buildTypes {
@@ -25,7 +25,10 @@ android {
             matchingFallbacks += "release"
         }
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -33,6 +36,8 @@ android {
 }
 
 dependencies {
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
+    implementation("com.google.crypto.tink:tink-android:1.18.0")
     implementation(platform("androidx.compose:compose-bom:2025.05.01"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")

@@ -1,0 +1,190 @@
+package dev.litefin.data.download
+
+import android.app.*
+import android.content.Context
+import android.content.pm.ServiceInfo
+import android.net.Uri
+import android.os.Build
+import android.provider.DocumentsContract as Docs
+import android.webkit.MimeTypeMap
+import androidx.datastore.preferences.core.*
+import androidx.work.*
+import androidx.datastore.preferences.preferencesDataStore
+import dev.litefin.data.api.*
+import dev.litefin.data.prefs.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.serialization.*
+import kotlinx.serialization.json.Json
+import okhttp3.*
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+private val Context.downloadStore by preferencesDataStore("downloads")
+
+@Serializable
+data class Download(val item: Item, val uri: String, val bytes: Long, val folder: String, val converted: Boolean = false)
+
+fun Item.fileTitle() = listOfNotNull(SeriesName, code.takeIf { it.isNotBlank() }, Name).joinToString(" · ")
+internal fun fileName(title: String, extension: String) =
+    title.map { if (it in "/\\:*?\"<>|" || it.isISOControl()) '_' else it }.joinToString("")
+        .trim(' ', '.').take(56).ifEmpty { "Video" } + "." + extension
+
+class Downloads(private val context: Context, val account: String) {
+    private val wm = WorkManager.getInstance(context)
+    private val folderKey = stringPreferencesKey("folder.$account")
+    private val prefix = "file.$account."
+    private fun key(id: String) = stringPreferencesKey(prefix + id)
+    val folder = context.downloadStore.data.map { it[folderKey] }.distinctUntilChanged()
+    val files = context.downloadStore.data.map { data ->
+        data.asMap().filterKeys { it.name.startsWith(prefix) }.values.map {
+            Json.decodeFromString<Download>(it as String)
+        }
+    }.distinctUntilChanged()
+    val jobs = wm.getWorkInfosByTagFlow("files.$account").map { results ->
+        results.filter { !it.state.isFinished || it.state == WorkInfo.State.FAILED }
+            .associateBy { it.tagValue("item:") }
+    }
+    suspend fun choose(uri: Uri) = withContext(Dispatchers.IO) {
+        context.contentResolver.takePersistableUriPermission(uri,
+            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        context.downloadStore.edit { it[folderKey] = uri.toString() }
+    }
+    suspend fun find(id: String) = context.downloadStore.data.first()[key(id)]?.let { Json.decodeFromString<Download>(it) }
+    suspend fun save(file: Download, partial: androidx.datastore.preferences.core.Preferences.Key<String>) {
+        context.downloadStore.edit {
+            it[key(file.item.Id)] = Json.encodeToString(file)
+            it.remove(partial)
+        }
+    }
+    suspend fun remove(file: Download) = withContext(Dispatchers.IO) {
+        check(Docs.deleteDocument(context.contentResolver, Uri.parse(file.uri)))
+        forget(file)
+    }
+    suspend fun forget(file: Download) { context.downloadStore.edit { it.remove(key(file.item.Id)) } }
+
+    fun enqueue(id: String, title: String, folder: String, mode: DownloadMode) {
+        val work = OneTimeWorkRequestBuilder<DownloadWorker>()
+            .addTag("mode:${mode.name}").addTag("files.$account").addTag("item:$id").addTag("title:${title.take(120)}")
+            .setInputData(workDataOf("account" to account, "item" to id, "folder" to folder, "mode" to mode.name))
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
+            .build()
+        wm.enqueueUniqueWork("file.$account.$id", ExistingWorkPolicy.KEEP, work)
+    }
+    fun cancel(job: WorkInfo) { wm.cancelWorkById(job.id) }
+}
+
+fun WorkInfo.tagValue(prefix: String) = tags.first { it.startsWith(prefix) }.removePrefix(prefix)
+
+private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+    .readTimeout(45, TimeUnit.SECONDS).build()
+
+class DownloadWorker(private val ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    private val manager = ctx.getSystemService(NotificationManager::class.java)
+    private val number = id.hashCode() or 1
+    private fun notification(label: String, percent: Int): ForegroundInfo {
+        val channel = "offline"
+        manager.createNotificationChannel(NotificationChannel(channel,"Downloads", NotificationManager.IMPORTANCE_LOW))
+        val stop = WorkManager.getInstance(ctx).createCancelPendingIntent(id)
+        val notification = Notification.Builder(ctx, channel)
+            .setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle(label)
+            .setContentText(if (percent < 0) "Preparing download" else "$percent% downloaded")
+            .setProgress(100, percent.coerceAtLeast(0), percent < 0).setOnlyAlertOnce(true)
+            .setOngoing(true).addAction(Notification.Action.Builder(null, "Cancel", stop).build()).build()
+        return if (Build.VERSION.SDK_INT >= 29) ForegroundInfo(number, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            else ForegroundInfo(number, notification)
+    }
+
+    private fun failure(message: String) = Result.failure(workDataOf("reason" to message))
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val account = inputData.getString("account")!!
+        val media = inputData.getString("item")!!
+        val tree = Uri.parse(inputData.getString("folder"))
+        val catalog = Downloads(ctx, account)
+        val store = SessionStore(ctx)
+        val resolver = ctx.contentResolver
+        val partialKey = stringPreferencesKey("partial.$account.$media")
+        var output: Uri? = null
+        var complete = false
+        try {
+            val session = store.read()?.takeIf { it.account == account } ?: return@withContext failure("Sign in again")
+            if (catalog.find(media) != null) return@withContext Result.success()
+            setForeground(notification("LiteFin", -1))
+            val api = connect(session.primary, session.fallback, store.deviceId(), session)
+            val item = api.detail(media)
+            val mode = inputData.getString("mode")?.let(DownloadMode::valueOf) ?: DownloadMode.Original
+            val quality = mode.quality(item)
+            val convert = quality != Quality.Original
+            if (convert && !api.canConvertDownload()) return@withContext failure("Jellyfin must allow downloads and video conversion")
+            val progress = if (convert) TransportProgress((item.RunTimeTicks ?: 0) / 10_000) else null
+            val url = if (convert) api.convertedUrl(item, quality, java.util.UUID.randomUUID().toString())
+                else "${api.base}/Items/$media/Download"
+            val request = Request.Builder().url(url)
+                .header("Authorization", api.authorization).build()
+            client.newCall(request).execute().use { response ->
+                if (response.code == 403) return@withContext failure("Jellyfin denied download access")
+                if (response.code != 200) throw HttpError(response.code)
+                val body = response.body ?: throw IOException()
+                if (body.contentType()?.subtype in listOf("html", "json", "xml")) throw IOException()
+                val ext = if (convert) "ts" else item.Container?.substringBefore(',')?.lowercase()?.takeIf { it.matches(Regex("[a-z0-9]{2,6}")) }
+                    ?: MimeTypeMap.getSingleton().getExtensionFromMimeType(body.contentType()?.toString()) ?: "mkv"
+                val mime = if (convert) "video/mp2t" else MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "video/x-matroska"
+                val name = fileName(item.fileTitle(), ext)
+                val parent = Docs.buildDocumentUriUsingTree(tree, Docs.getTreeDocumentId(tree))
+                ctx.downloadStore.data.first()[partialKey]?.let {
+                    runCatching { Docs.deleteDocument(resolver, Uri.parse(it)) }
+                }
+                val uri = Docs.createDocument(resolver, parent, mime, name) ?: throw IOException()
+                output = uri
+                ctx.downloadStore.edit { it[partialKey] = uri.toString() }
+                val total = body.contentLength()
+                var written = 0L
+                var last = 0L
+                val buffer = ByteArray(128 * 1024)
+                val input = body.byteStream()
+                (resolver.openOutputStream(uri, "w") ?: throw IOException()).use { stream ->
+                    while (true) {
+                        ensureActive()
+                        val count = input.read(buffer)
+                        if (count == -1) break
+                        progress?.accept(buffer, count)
+                        stream.write(buffer, 0, count)
+                        written += count
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (now - last > 1000) {
+                            last = now
+                            val percent = progress?.percent ?: if (total > 0) (written * 100 / total).toInt() else -1
+                            setProgress(workDataOf("bytes" to written, "percent" to percent))
+                            manager.notify(number, notification(item.fileTitle(), percent).notification)
+                        }
+                    }
+                }
+                if (written == 0L || (total >= 0 && written != total)) throw IOException()
+                if (progress?.complete == false) return@withContext failure("Conversion ended early. Check the Jellyfin server and retry.")
+                ensureActive()
+                withContext(NonCancellable) {
+                    val saved = if (convert) item.converted(quality) else item
+                    catalog.save(Download(saved, uri.toString(), written, tree.toString(), convert), partialKey)
+                    complete = true
+                }
+            }
+            Result.success()
+        } catch (e: CancellationException) { throw e }
+        catch (_: SecurityException) { failure("Choose a writable folder again") }
+        catch (e: HttpError) { failure("Jellyfin returned HTTP ${e.status}") }
+        catch (_: IOException) {
+            if (runAttemptCount < 2 && output == null) Result.retry()
+            else failure("Check the connection, folder and free space")
+        } catch (_: Exception) { failure("Download failed. Check storage and retry.") }
+        finally {
+            withContext(NonCancellable) {
+                if (!complete) output?.let { uri ->
+                    if (runCatching { Docs.deleteDocument(resolver, uri) }.getOrDefault(false)) {
+                        ctx.downloadStore.edit { if (it[partialKey] == uri.toString()) it.remove(partialKey) }
+                    }
+                }
+            }
+        }
+    }
+}

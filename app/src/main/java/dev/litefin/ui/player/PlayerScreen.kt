@@ -44,6 +44,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import androidx.media3.ui.PlayerView
 import dev.litefin.data.api.*
 import dev.litefin.ui.screens.*
@@ -51,7 +52,7 @@ import kotlinx.coroutines.*
 import java.util.UUID
 
 @Composable
-fun PlayerScreen(api: Jellyfin, id: String, back: () -> Unit, next: (String) -> Unit, changed: () -> Unit) {
+fun PlayerScreen(api: Jellyfin, id: String, back: () -> Unit, next: (String) -> Unit, changed: () -> Unit, local: Boolean = false) {
     val activity = LocalContext.current as Activity
     DisposableEffect(activity) {
         val window = activity.window
@@ -69,20 +70,29 @@ fun PlayerScreen(api: Jellyfin, id: String, back: () -> Unit, next: (String) -> 
         }
     }
     Box(Modifier.fillMaxSize().background(Color.Black), Alignment.Center) {
-        Load("video", id, { api.detail(id) }) { item ->
+        if (local) Load("local", id, {
+            val file = dev.litefin.data.download.Downloads(activity.applicationContext, api.account).find(id)
+                ?: throw java.io.IOException()
+            val ms = api.sync?.position(id) ?: file.item.position
+            val ticks = if (ms * 10000 >= (file.item.RunTimeTicks ?: Long.MAX_VALUE)) 0L else ms * 10000
+            file.copy(item = file.item.copy(UserData = UserData(ticks)))
+        }) { file -> Video(api, file.item, back, next, changed, file.uri) }
+        else Load("video", id, { api.detail(id) }) { item ->
             if (item.Id == id) key(id) { Video(api, item, back, next, changed) }
         }
     }
 }
 
 @Composable
-private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) -> Unit, changed: () -> Unit) {
+private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) -> Unit, changed: () -> Unit, localUri: String? = null) {
     val context = LocalContext.current
     val activity = context as MainActivity
-    val prefs = LocalPreferences.current
+    val settings = LocalPreferences.current
+    val prefs = if (localUri == null) settings else settings.copy(quality = Quality.Original,
+        thermalLimit = false, convertHevc = false, autoFallback = false, autoplay = false)
     val video = remember(item) { item.streams.firstOrNull { it.Type == "Video" } }
     val c = remember {
-        Controls(prefs, item).apply {
+        Controls(prefs, item, localUri != null).apply {
             if (prefs.thermalLimit && quality == Quality.Original && needsMain10(video)) {
                 val supported = runCatching {
                     MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_H265, false, false).any { codec ->
@@ -130,7 +140,7 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
         // HLS child playlists and segments need their own authorization.
         val server = api.base.toHttpUrl()
         val source = ResolvingDataSource.Factory(DefaultHttpDataSource.Factory()) { spec ->
-            val url = spec.uri.toString().toHttpUrl()
+            val url = spec.uri.toString().toHttpUrlOrNull() ?: return@Factory spec
             if (url.scheme == server.scheme && url.host == server.host && url.port == server.port)
                 spec.withAdditionalHeaders(mapOf("Authorization" to api.authorization))
             else spec
@@ -140,7 +150,7 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
             .setBackBuffer(2_000, false)
             .build()
         ExoPlayer.Builder(context, renderers)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(source))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(context, source)))
             .setLoadControl(loadControl)
             .build()
     }
@@ -187,7 +197,7 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
 
     fun report(path: String) {
         if (started) api.report(path, item.Id, playId, player.currentPosition, !player.playWhenReady,
-            c.quality != Quality.Original, item.sourceId)
+            c.quality != Quality.Original, item.sourceId, localUri != null)
     }
     fun switch(quality: Quality, audio: Int?) {
         c.panel = null
@@ -289,7 +299,7 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
         prefs.subtitle.code?.let { selection.setPreferredTextLanguage(it) }
         if (prefs.captions == Captions.On) selection.setSelectUndeterminedTextLanguage(true)
         player.trackSelectionParameters = selection.build()
-        val url = if (c.quality == Quality.Original) api.stream(item.Id, item.sourceId)
+        val url = localUri ?: if (c.quality == Quality.Original) api.stream(item.Id, item.sourceId)
             else api.hls(item, c.quality, playId, c.audio)
         player.setMediaItem(MediaItem.fromUri(url), start)
         player.playWhenReady = true
@@ -307,7 +317,7 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
     }
 
     LaunchedEffect(tracks, c.textError, started) {
-        if (started) online.consider(tracks, c.textError)
+        if (started && localUri == null) online.consider(tracks, c.textError)
     }
     var hot by remember { mutableStateOf(false) }
     var thermalAttempted by remember { mutableStateOf(false) }
@@ -363,7 +373,7 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
 
     LaunchedEffect(item.Id) {
         try {
-            if (item.SeriesId != null && item.SeasonId != null) {
+            if (localUri == null && item.SeriesId != null && item.SeasonId != null) {
                 episodes = withContext(Dispatchers.Default) { api.episodes(item.SeriesId, item.SeasonId) }
                 val index = episodes.indexOfFirst { it.Id == item.Id }
                 following = if (index < 0) null else episodes.getOrNull(index+1)
@@ -452,7 +462,8 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
                 }
                 when {
                     failed -> Box(Modifier.align(Alignment.Center)) {
-                        Notice("Playback failed. Try a different quality.") { switch(c.quality,c.audio) }
+                        if (localUri != null) Notice("Can’t play file. Check the SD card and folder access.")
+                        else Notice("Playback failed. Try a different quality.") { switch(c.quality,c.audio) }
                     }
                     loading -> Unit
                     else -> Transport(c,player,playing,compact,

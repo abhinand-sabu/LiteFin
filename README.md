@@ -88,15 +88,30 @@ Use CC → Find online to pick a different result or language. A working subtitl
 
 Original uses direct play. Quality limits use Jellyfin HLS transcoding and require server permission and a working encoder. If a file cannot direct play, choose a lower quality. The right-side swipe adjusts player volume separately from Android system volume.
 
-Use Subtitles to select an embedded track or a Jellyfin text track. Jellyfin tracks use WebVTT and support selectable delay offsets. Positive delay moves subtitles later. Text size, bottom padding, color and background are adjustable. Bitmap subtitles and some formats depend on decoder support. Offline media is outside this MVP. Playback reports are best-effort while the process is alive.
+Use Subtitles to select an embedded track or a Jellyfin text track. Jellyfin tracks use WebVTT and support selectable delay offsets. Positive delay moves subtitles later. Text size, bottom padding, color and background are adjustable. Bitmap subtitles and some formats depend on decoder support.
 
-Use HTTPS outside trusted networks. Plain HTTP exposes credentials and playback tokens in transit. The token is stored in private DataStore preferences, without additional encryption. Logout clears local session preferences. Artwork may remain in the app cache. The generic [Movies](https://images.unsplash.com/photo-1489599849927-2ee91cede3ba) and [Shows](https://images.unsplash.com/photo-1593784991095-a205069470b6) photos from Unsplash are bundled with the app and work offline.
+Use HTTPS outside trusted networks. Plain HTTP exposes credentials and playback tokens in transit. LiteFin encrypts the access token with Tink and an Android Keystore key before saving it in DataStore. The first upgrade migrates an existing token. If the key becomes inaccessible, sign in again. Logout clears local session preferences. Artwork may remain in the app cache. The generic [Movies](https://images.unsplash.com/photo-1489599849927-2ee91cede3ba) and [Shows](https://images.unsplash.com/photo-1593784991095-a205069470b6) photos from Unsplash are bundled with the app and work offline.
 
 ## Decoder compatibility
 
 LiteFin uses Media3 with NextLib's FFmpeg extension for devices whose platform decoders cannot handle the source format. Hardware decoding remains preferred for supported formats. Software decoding keeps the original stream but can increase battery and CPU usage. If decoding fails with automatic fallback enabled, LiteFin can request a 720p H.264 transcode. Quality shows the active video resolution and codec. Swipe indicators are temporary percentage readouts.
 
 For a smaller ARM64 build, use `./gradlew assembleOptimized -Parm64Only`. The ABI-specific APK is in app/build/outputs/apk/optimized.
+
+## Offline downloads
+
+Open a movie or a season and tap Download beside a title. Choose a writable folder with Android’s folder picker. For a removable SD card, select the card in the picker’s navigation menu and choose or create a subfolder. Android may restrict storage roots and the Downloads root. Use the arrow on Home or Settings → Artwork & storage to manage downloads and change the folder for future files.
+
+- **Smart** keeps standard 8-bit H.264 video up to 1080p and requests server conversion for other formats, including HEVC Main 10. Jellyfin sends a standalone MPEG-TS file with H.264 video and a single AAC audio track. The server original stays unchanged. Converted files have no subtitle tracks.
+- **1080p**, **720p** and **480p** request server conversion with that resolution limit. Conversion requires download and video transcoding permissions and can use more storage than the original. Failed conversions do not silently download the original.
+- **Original** keeps embedded audio and subtitles. Formats such as HEVC Main 10 may need software decoding and use more battery offline. External subtitles are unavailable offline. Remove an existing download and download again to change its format.
+- WorkManager runs transfers with a foreground notification. Cancel an active transfer or retry a failed one in Downloads. Interrupted transfers restart from the beginning. Storage providers need to support persistent read and write access. Use local storage for reliable offline access.
+- Saved files are ordinary, unencrypted videos in the chosen folder. They remain after logout or uninstall. Delete file removes the local copy. Remove from list only forgets the entry. Keep the card mounted while playing.
+- With a saved login and an unreachable server, LiteFin opens Downloads automatically.
+
+## Progress recovery
+
+LiteFin checkpoints playback at start, every 10 seconds while playing, on pause and seek, and at exit. Normal online playback still reports directly to Jellyfin. WorkManager retries pending positions after interruption or offline viewing, scoped to the same server and user. It skips a newer server play date. Android can delay retries until network access or the next app launch. An abrupt kill can lose progress since the last completed checkpoint.
 
 ## APK downloads
 

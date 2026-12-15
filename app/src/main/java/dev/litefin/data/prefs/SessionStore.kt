@@ -5,10 +5,11 @@ import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.first
 import java.util.UUID
+import kotlinx.coroutines.*
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-private val Context.store by preferencesDataStore("session")
+internal val Context.store by preferencesDataStore("session")
 
 data class Session(val primary: String, val fallback: String, val user: String, val token: String)
 
@@ -36,24 +37,38 @@ class SessionStore(private val context: Context) {
         if (it[device] == null) it[device] = UUID.randomUUID().toString()
     }[device]!!
 
-    suspend fun read(): Session? {
-        val p = context.store.data.first()
-        return Session(p[primary] ?: return null, p[fallback].orEmpty(),
-            p[user] ?: return null, p[token] ?: return null)
+    private val encryptedKey = stringPreferencesKey("token.aead.v1")
+
+    suspend fun read(): Session? = withContext(Dispatchers.IO) {
+        // Upgrade old installs in one transaction. Never fall back to writing plaintext.
+        val p = context.store.edit { data ->
+            val old = data.remove(token)
+            if (old != null && data[encryptedKey] == null) {
+                val session = Session(data[primary] ?: return@edit, data[fallback].orEmpty(),
+                    data[user] ?: return@edit, old)
+                data[encryptedKey] = TokenCipher().seal(session)
+            }
+        }
+        val session = Session(p[primary] ?: return@withContext null, p[fallback].orEmpty(),
+            p[user] ?: return@withContext null, "")
+        val encoded = p[encryptedKey] ?: return@withContext null
+        session.copy(token = TokenCipher().open(session, encoded))
     }
 
-    suspend fun save(s: Session?) {
+    suspend fun save(s: Session?) = withContext(Dispatchers.IO) {
+        val encrypted = s?.let { TokenCipher().seal(it) }
         context.store.edit {
+            it.remove(token)
             if (s == null) {
                 it.remove(primary)
                 it.remove(fallback)
                 it.remove(user)
-                it.remove(token)
+                it.remove(encryptedKey)
             } else {
                 it[primary] = s.primary
                 it[fallback] = s.fallback
                 it[user] = s.user
-                it[token] = s.token
+                it[encryptedKey] = requireNotNull(encrypted)
             }
         }
     }
