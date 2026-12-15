@@ -3,6 +3,9 @@ package dev.litefin.ui.player
 import dev.litefin.MainActivity
 import dev.litefin.data.prefs.*
 import android.app.Activity
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.video.VideoRendererEventListener
 import android.os.PowerManager
 import android.media.audiofx.LoudnessEnhancer
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -59,7 +62,10 @@ fun PlayerScreen(api: Jellyfin, id: String, back: () -> Unit, next: (String) -> 
         onDispose {
             bars.show(WindowInsetsCompat.Type.systemBars())
             bars.systemBarsBehavior = behavior
-            window.decorView.post { window.decorView.requestApplyInsets() }
+            window.decorView.post {
+                window.decorView.requestApplyInsets()
+                (activity as? MainActivity)?.refreshPortraitTop()
+            }
         }
     }
     Box(Modifier.fillMaxSize().background(Color.Black), Alignment.Center) {
@@ -74,9 +80,40 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
     val context = LocalContext.current
     val activity = context as MainActivity
     val prefs = LocalPreferences.current
-    val c = remember { Controls(prefs, item) }
+    val video = remember(item) { item.streams.firstOrNull { it.Type == "Video" } }
+    val c = remember {
+        Controls(prefs, item).apply {
+            if (prefs.thermalLimit && quality == Quality.Original && needsMain10(video)) {
+                val supported = runCatching {
+                    MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_H265, false, false).any { codec ->
+                        codec.hardwareAccelerated && codec.profileLevels.any {
+                            it.profile == android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10
+                        }
+                    }
+                }.getOrDefault(false)
+                if (!supported) {
+                    quality = serverQuality(video?.Height ?: 1080)
+                    message = "Using H.264 for hardware playback"
+                }
+            }
+        }
+    }
     val player = remember {
         val renderers = object : NextRenderersFactory(context) {
+            // Keep FFmpeg audio support, but avoid sustained multi-core video decoding.
+            override fun buildVideoRenderers(
+                context: android.content.Context, extensionRendererMode: Int,
+                mediaCodecSelector: MediaCodecSelector, enableDecoderFallback: Boolean,
+                eventHandler: android.os.Handler, eventListener: VideoRendererEventListener,
+                allowedVideoJoiningTimeMs: Long, out: ArrayList<Renderer>
+            ) {
+                val selector = if (!prefs.thermalLimit) mediaCodecSelector else MediaCodecSelector { mime, secure, tunnel ->
+                    mediaCodecSelector.getDecoderInfos(mime, secure, tunnel).filter { it.hardwareAccelerated }
+                }
+                super.buildVideoRenderers(context,
+                    if (prefs.thermalLimit) EXTENSION_RENDERER_MODE_OFF else extensionRendererMode,
+                    selector, enableDecoderFallback, eventHandler, eventListener, allowedVideoJoiningTimeMs, out)
+            }
             override fun buildAudioSink(ctx: android.content.Context, floatOutput: Boolean,
                                         playbackParams: Boolean): AudioSink? {
                 val sink = super.buildAudioSink(ctx,floatOutput,playbackParams) ?: return null
@@ -88,8 +125,6 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
                 }
             }
         }
-        // Media3 prioritizes a fully supported format over a hardware decoder
-        // that reports EXCEEDS_CAPABILITIES. Keep hardware first for ties.
         renderers.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         renderers.setEnableDecoderFallback(true)
         // HLS child playlists and segments need their own authorization.
@@ -307,7 +342,10 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
             switch(it, c.audio)
             return@LaunchedEffect
         }
-        val fallback = recoveryQuality(c.quality, prefs.autoFallback, errorCode)
+        val fallback = if (prefs.thermalLimit && prefs.autoFallback &&
+            c.quality == Quality.Original && errorCode in 4000..4999)
+            serverQuality(video?.Height ?: 1080)
+        else recoveryQuality(c.quality, prefs.autoFallback, errorCode)
             ?: lastGood?.takeIf { prefs.autoFallback && it != c.quality && it != Quality.Original }
         if (fallback != null) {
             lastGood = null

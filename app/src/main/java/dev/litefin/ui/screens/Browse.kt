@@ -50,10 +50,11 @@ fun HomeScreen(api: Jellyfin, revision: Int, open: (Item) -> Unit, library: (Str
                     Shelf(api, "My Libraries", home.libraries) { library(it.Id) }
                 }
                 if (prefs.librariesFirst) libraries()
-                if (prefs.resumeRow && (!prefs.hideEmpty || home.resume.isNotEmpty()))
-                    item("resume") { Shelf(api, "Continue Watching", home.resume, open) }
+                if (prefs.resumeRow) item("resume") {
+                    Shelf(api, "Continue Watching", home.resume, continueRow = true, open = open)
+                }
                 if (prefs.nextRow && (!prefs.hideEmpty || home.next.isNotEmpty()))
-                    item("next") { Shelf(api, "Next Up", home.next, open) }
+                    item("next") { Shelf(api, "Next Up", home.next, open = open) }
                 if (!prefs.librariesFirst) libraries()
             }
         }
@@ -61,13 +62,19 @@ fun HomeScreen(api: Jellyfin, revision: Int, open: (Item) -> Unit, library: (Str
 }
 
 @Composable
-private fun Shelf(api: Jellyfin, title: String, list: List<Item>, open: (Item) -> Unit) {
+private fun Shelf(api: Jellyfin, title: String, list: List<Item>, continueRow: Boolean = false, open: (Item) -> Unit) {
     Text(title, Modifier.padding(16.dp, 12.dp), fontWeight = FontWeight.Bold, fontSize = 20.sp)
     if (list.isEmpty()) Notice("Nothing here yet")
+    val width = if (continueRow && list.size > 1)
+        ((androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 44) / 2).coerceIn(132, 204)
+    else 204
     LazyRow(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         items(list, key = { it.Id }) {
-            Box(Modifier.width(204.dp)) { Tile(api, it, true, open) }
+            Column(Modifier.width(width.dp)) {
+                Tile(api, it, true, open)
+                if (continueRow && it.UserData?.Played == true) Text("Watch again", color = accent, fontSize = 12.sp)
+            }
         }
     }
 }

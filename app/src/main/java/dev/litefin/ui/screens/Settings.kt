@@ -226,7 +226,7 @@ fun SettingsPage(name: String, api: Jellyfin, model: SessionModel, back: () -> U
                         Toggle("Continue Watching", p.resumeRow) { save(p.copy(resumeRow = it)) }
                         Toggle("Next Up", p.nextRow) { save(p.copy(nextRow = it)) }
                         Toggle("Libraries first", p.librariesFirst) { save(p.copy(librariesFirst = it)) }
-                        Toggle("Hide empty watch rows", p.hideEmpty) { save(p.copy(hideEmpty = it)) }
+                        Toggle("Hide Next Up when empty", p.hideEmpty) { save(p.copy(hideEmpty = it)) }
                     }
                     Label("Artwork badges")
                     Block {
@@ -245,8 +245,8 @@ fun SettingsPage(name: String, api: Jellyfin, model: SessionModel, back: () -> U
                         if (p.quality == Quality.Original) Toggle("Convert HEVC before playback", p.convertHevc,
                             "Start H.265 videos at 4 Mb/s in H.264. Requires server transcoding.") {
                             save(p.copy(convertHevc = it)) }
-                        if (android.os.Build.VERSION.SDK_INT >= 29) Toggle("Reduce heat", p.thermalLimit,
-                            "When Android reports severe heat, request 720p from Jellyfin for high-resolution or software-decoded video.") {
+                        Toggle("Reduce heat", p.thermalLimit,
+                            "Use hardware video decoding. Jellyfin may convert unsupported video to H.264. Severe heat can lower quality to 720p.") {
                             save(p.copy(thermalLimit = it))
                         }
                         Toggle("Automatic fallback", p.autoFallback, "Use 720p at 4 Mb/s for unsupported formats. Restore a working stream if a quality change fails.") {

@@ -81,14 +81,34 @@ class Jellyfin(val base: String, private val device: String, private val session
 
     private suspend fun items(path: String) = json.decodeFromString<Items>(request(path)).Items
 
+    private suspend fun optionalItems(path: String): List<Item> = withTimeoutOrNull(2000) {
+        try { items(path) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { emptyList() }
+    }.orEmpty()
+
     suspend fun home(showResume: Boolean = true, showNext: Boolean = true) = coroutineScope {
         withTimeoutOrNull(1500) { pendingStop?.await() }
         val resume = async { if (!showResume) emptyList() else items("Users/$uid/Items/Resume?Limit=12&MediaTypes=Video") }
         val next = async { if (!showNext) emptyList() else items("Shows/NextUp?UserId=$uid&Limit=12&EnableResumable=false") }
         val libraries = async { items("Users/$uid/Views") }
-        val resumeList = resume.await().distinctBy { it.Id }
+        val recent = async {
+            if (!showResume) emptyList() else optionalItems(
+                "Users/$uid/Items?Recursive=true&IncludeItemTypes=Episode,Movie&SortBy=DatePlayed&SortOrder=Descending&Filters=IsPlayed&Limit=1")
+        }
+        val active = resume.await().distinctBy { it.Id }
+        val resumeList = (active + recent.await().filter { it.UserData?.Played == true }).distinctBy { it.Id }
         val resumeIds = resumeList.mapTo(hashSetOf()) { it.Id }
-        val nextList = next.await().distinctBy { it.Id }.filterNot { it.Id in resumeIds }
+        val nextList = next.await().distinctBy { it.Id }.filterNot { it.Id in resumeIds }.toMutableList()
+        // NextUp can omit a whole series when its current episode is resumable.
+        val current = active.firstOrNull { it.Type == "Episode" && it.SeriesId != null }
+        if (showNext && current != null && nextList.none { it.SeriesId == current.SeriesId }) {
+            val following = optionalItems("Shows/${current.SeriesId}/Episodes?UserId=$uid&StartItemId=${current.Id}&Limit=2&EnableUserData=true")
+            if (following.firstOrNull()?.Id == current.Id) {
+                following.getOrNull(1)?.takeIf { it.Id !in resumeIds && it.UserData?.Played != true &&
+                    nextList.none { existing -> existing.Id == it.Id } }?.let { nextList.add(0, it) }
+            }
+        }
         Home(resumeList, nextList, libraries.await())
     }
 

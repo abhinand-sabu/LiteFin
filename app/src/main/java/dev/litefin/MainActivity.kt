@@ -2,6 +2,9 @@ package dev.litefin
 
 import android.app.Application
 import android.app.Activity
+import android.content.res.Configuration
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.ViewCompat
 import android.content.pm.ActivityInfo
 import androidx.compose.ui.platform.LocalContext
 import dev.litefin.data.prefs.*
@@ -34,6 +37,24 @@ class LiteFin : Application(), ImageLoaderFactory {
 }
 
 class MainActivity : ComponentActivity() {
+    // Some devices dispatch landscape insets to Compose as immersive mode ends.
+    // Remember only a portrait measurement and take the maximum in the layout.
+    var portraitTop by mutableIntStateOf(0)
+        private set
+
+    fun refreshPortraitTop() {
+        val decor = window.decorView
+        if (resources.configuration.orientation != Configuration.ORIENTATION_PORTRAIT ||
+            decor.width > decor.height) return
+        val insets = if (android.os.Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsCompat.toWindowInsetsCompat(windowManager.currentWindowMetrics.windowInsets)
+        } else ViewCompat.getRootWindowInsets(decor) ?: return
+        val top = insets.getInsetsIgnoringVisibility(
+            WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout()
+        ).top
+        if (top > 0) portraitTop = top
+    }
+
     var pip by mutableStateOf(false)
         private set
 
@@ -44,7 +65,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
-        window.decorView.post { window.decorView.requestApplyInsets() }
+        window.decorView.post {
+            window.decorView.requestApplyInsets()
+            refreshPortraitTop()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -54,6 +78,9 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK)
         )
         window.decorView.isHapticFeedbackEnabled = false
+        window.decorView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            refreshPortraitTop()
+        }
         setContent {
             val session = viewModel<SessionModel>()
             CompositionLocalProvider(LocalPreferences provides session.preferences) {

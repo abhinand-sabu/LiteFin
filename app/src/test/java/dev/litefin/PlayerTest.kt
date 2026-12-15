@@ -10,6 +10,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlayerTest {
+    @Test fun main10ConversionPreservesFullHd() {
+        val video = Stream("Video", 0, Codec = "hevc", Profile = "Main 10", Height = 1080)
+        assertTrue(needsMain10(video))
+        assertTrue(needsMain10(video.copy(Profile = null, BitDepth = 10)))
+        assertFalse(needsMain10(video.copy(Profile = "Main")))
+        assertFalse(needsMain10(video.copy(Codec = "h264")))
+        assertEquals(Quality.FullHD, serverQuality(1080))
+        assertEquals(Quality.HD, serverQuality(720))
+    }
+
     @Test fun thermalLimitAvoidsUpscalingAndRepeatedTranscoding() {
         assertTrue(needsCooling(Quality.Original, 1080, "c2.vendor.avc"))
         assertTrue(needsCooling(Quality.Original, 720, "ffmpegVideo"))

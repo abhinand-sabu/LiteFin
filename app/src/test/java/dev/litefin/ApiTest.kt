@@ -9,6 +9,27 @@ import org.junit.Test
 import java.util.concurrent.TimeUnit
 
 class ApiTest {
+    @Test fun recentAndResumableStaySeparateFromNextEpisode() = runBlocking {
+        MockWebServer().use { server ->
+            val base = normalize(server.url("/").toString())
+            val api = Jellyfin(base, "d", Session(base, "", "u", "token"))
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val rows = when (request.requestUrl!!.encodedPath) {
+                        "/Users/u/Items/Resume" -> """{"Id":"4","Type":"Episode","SeriesId":"s"}"""
+                        "/Users/u/Items" -> """{"Id":"3","UserData":{"Played":true}}"""
+                        "/Shows/s/Episodes" -> """{"Id":"4"},{"Id":"5"}"""
+                        else -> ""
+                    }
+                    return MockResponse().setBody("""{"Items":[$rows]}""")
+                }
+            }
+            val home = api.home()
+            assertEquals(listOf("4","3"), home.resume.map { it.Id })
+            assertEquals(listOf("5"), home.next.map { it.Id })
+        }
+    }
+
     @Test fun fallbackAndAuth() = runBlocking {
         MockWebServer().use { primary ->
             MockWebServer().use { other ->

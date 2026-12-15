@@ -9,6 +9,7 @@ data class UserData(val PlaybackPositionTicks: Long = 0, val Played: Boolean = f
 data class Stream(
     val Type: String, val Index: Int, val DisplayTitle: String? = null,
     val Language: String? = null, val Codec: String? = null,
+    val Profile: String? = null, val BitDepth: Int? = null, val Height: Int? = null,
     val IsTextSubtitleStream: Boolean? = null, val IsExternal: Boolean = false
 ) {
     val label get() = DisplayTitle ?: listOfNotNull(Language, Codec).joinToString(" · ").ifBlank { "Track $Index" }

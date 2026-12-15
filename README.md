@@ -39,6 +39,10 @@ Enter a complete server address including http:// or https://. A reverse proxy p
 
 Tap an episode to play it or open a movie and press Play or Resume. Tap the video to toggle controls. Double-tap either half to seek ten seconds by default. Settings lets you choose Landscape, Portrait or System independently for fullscreen playback and browsing. These choices persist after logout.
 
+## Home
+
+Continue Watching shows resumable videos and the most recently completed title with a Watch again label. Next Up stays separate. When Jellyfin omits the series you are watching, LiteFin checks for the episode after your current one.
+
 ## Settings
 
 The gear on Home opens nine searchable settings pages. Preferences save on change and remain local to the device. Restore defaults keeps the server session intact and resets preferences.
@@ -52,7 +56,7 @@ The gear on Home opens nine searchable settings pages. Preferences save on chang
 - Audio and Subtitles set language preferences and playback defaults. Subtitle timing adjustments in the player use server text tracks.
 - Artwork & storage controls image request size and clears cached artwork.
 
-On Android 10 and later, Playback → Reduce heat is enabled by default. When Android reports severe heat during high-resolution or software-decoded playback, LiteFin can request a 720p transcode once per video.
+Playback → Reduce heat is enabled by default. It limits video decoding to hardware and keeps software audio support. For HEVC Main 10 without hardware support, LiteFin asks Jellyfin to convert video to H.264 at up to 1080p. This uses server resources and requires permission to transcode. On Android 10 and later, severe heat can trigger a 720p fallback. Turn Reduce heat off to allow software video decoding if your server cannot transcode.
 
 For phones that struggle with HEVC, choose Original and enable Convert HEVC before playback. This starts recognized HEVC items at 4 Mb/s H.264 and leaves other formats on direct play. For a slow network, select Data saver in Artwork & storage.
 
@@ -86,7 +90,7 @@ Original uses direct play. Quality limits use Jellyfin HLS transcoding and requi
 
 Use Subtitles to select an embedded track or a Jellyfin text track. Jellyfin tracks use WebVTT and support selectable delay offsets. Positive delay moves subtitles later. Text size, bottom padding, color and background are adjustable. Bitmap subtitles and some formats depend on decoder support. Offline media is outside this MVP. Playback reports are best-effort while the process is alive.
 
-Use HTTPS outside trusted networks. Plain HTTP exposes credentials and playback tokens in transit. The token is stored in private DataStore preferences, without additional encryption. Logout clears local session preferences. Artwork may remain in the app cache. If movie or library artwork is unavailable, LiteFin can fetch a generic photo from images.unsplash.com. The image host receives your IP address and requested image size. LiteFin sends no Jellyfin credentials or media titles with these requests.
+Use HTTPS outside trusted networks. Plain HTTP exposes credentials and playback tokens in transit. The token is stored in private DataStore preferences, without additional encryption. Logout clears local session preferences. Artwork may remain in the app cache. The generic [Movies](https://images.unsplash.com/photo-1489599849927-2ee91cede3ba) and [Shows](https://images.unsplash.com/photo-1593784991095-a205069470b6) photos from Unsplash are bundled with the app and work offline.
 
 ## Decoder compatibility
 

@@ -41,7 +41,9 @@ val safe: Modifier
     @Composable get() {
         // A landscape cutout can remain in the last inset dispatch during rotation.
         val portrait = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
-        val insets = WindowInsets.safeDrawing.union(WindowInsets.systemBarsIgnoringVisibility)
+        val bars = WindowInsets.safeDrawing.union(WindowInsets.systemBarsIgnoringVisibility)
+        val top = (LocalContext.current as? dev.litefin.MainActivity)?.portraitTop ?: 0
+        val insets = if (portrait) bars.union(WindowInsets(top = top)) else bars
         return Modifier.fillMaxSize().windowInsetsPadding(
             if (portrait) insets.only(WindowInsetsSides.Vertical) else insets
         )
@@ -190,14 +192,18 @@ fun Artwork(api: Jellyfin, item: Item, modifier: Modifier, width: Int = 320, bac
     val limit = (width * LocalPreferences.current.artwork.scale).toInt()
     val library = item.Type in listOf("CollectionFolder", "UserView")
     val primary = remember(api, item, limit, backdrop) { api.image(item, limit, backdrop) }
-    val fallback = remember(item, limit) {
-        val photo = when (if (item.Type == "Movie") "movie" else (item.CollectionType ?: item.Name).lowercase()) {
-            "movies", "movie" -> "1489599849927-2ee91cede3ba"
-            "tvshows", "shows", "series", "tv shows" -> "1593784991095-a205069470b6"
+    if (library) {
+        val cover = when ((item.CollectionType ?: item.Name).lowercase()) {
+            "movies", "movie" -> R.drawable.library_movies
+            "tvshows", "shows", "series", "tv shows" -> R.drawable.library_shows
             else -> null
         }
-        if ((library || item.Type == "Movie") && photo != null) "https://images.unsplash.com/photo-$photo?w=$limit" else null
+        if (cover != null) {
+            Image(painterResource(cover), null, modifier.clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+            return
+        }
     }
+    val fallback = if (item.Type == "Movie") R.drawable.library_movies else null
     // Jellyfin can serve a generated image even when Views omits ImageTags.
     var useFallback by remember(primary) { mutableStateOf(false) }
     val url = if (useFallback) fallback else primary

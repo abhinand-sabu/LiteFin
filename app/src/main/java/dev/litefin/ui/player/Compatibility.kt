@@ -2,6 +2,12 @@ package dev.litefin.ui.player
 
 import dev.litefin.data.api.Quality
 
+internal fun needsMain10(video: dev.litefin.data.api.Stream?) =
+    video?.Codec?.lowercase() in setOf("hevc", "h265", "h.265") &&
+        (video?.BitDepth == 10 || video?.Profile?.replace(" ", "")?.equals("Main10", true) == true)
+
+internal fun serverQuality(height: Int) = if (height > 720) Quality.FullHD else Quality.HD
+
 internal fun recoveryQuality(current: Quality, enabled: Boolean, error: Int): Quality? {
     if (!enabled || current == Quality.HD) return null
     // Only retry format, decoder and audio sink failures. An authentication
