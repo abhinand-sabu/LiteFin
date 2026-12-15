@@ -1,0 +1,179 @@
+package dev.litefin.ui.screens
+
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.*
+import androidx.compose.ui.unit.*
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import dev.litefin.data.api.*
+import kotlinx.coroutines.*
+import java.time.LocalDate
+import java.time.format.*
+
+private fun String?.dateLabel(): String? = this?.take(10)?.let {
+    runCatching { LocalDate.parse(it).format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)) }.getOrNull()
+}
+
+@Composable
+private fun Synopsis(text: String, lines: Int) {
+    var expanded by rememberSaveable(text.take(32)) { mutableStateOf(false) }
+    var clipped by remember { mutableStateOf(false) }
+    Column(Modifier.animateContentSize().padding(vertical = 10.dp)) {
+        Text(text, color = muted, lineHeight = 21.sp, fontSize = 14.sp,
+            maxLines = if (expanded) Int.MAX_VALUE else lines, overflow = TextOverflow.Ellipsis,
+            onTextLayout = { if (!expanded) clipped = it.hasVisualOverflow })
+        if (clipped || expanded) Text(if (expanded) "Show less" else "Read more",
+            Modifier.clickable { expanded = !expanded }.padding(vertical = 6.dp),
+            color = accent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+    }
+}
+
+@Composable
+internal fun TitleSummary(title: TitleDetails) {
+    val (item, info) = title
+    val facts = listOfNotNull(item.ProductionYear?.toString(), item.minutes.ifBlank { null },
+        info.OfficialRating, info.Status?.takeIf { item.Type == "Series" }).filter { it.isNotBlank() }
+    Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        info.CommunityRating?.takeIf { it > 0 }?.let {
+            Text("★ %.1f".format(it), color = Color(0xFFFFCD73), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        }
+        if (facts.isNotEmpty()) Text(facts.joinToString("  ·  "), color = muted, fontSize = 13.sp)
+    }
+    if (!info.Genres.isNullOrEmpty()) Text(info.Genres.joinToString("  ·  "),
+        Modifier.padding(top = 4.dp), color = accent, fontSize = 14.sp)
+    item.Overview?.takeIf { it.isNotBlank() }?.let { Synopsis(it, 3) }
+}
+
+@Composable
+private fun Portrait(api: Jellyfin, credit: Credit, size: Dp) {
+    val context = LocalContext.current
+    Box(Modifier.size(size).clip(CircleShape).background(accent.copy(.13f)), Alignment.Center) {
+        Text(credit.Name.split(" ").filter { it.isNotEmpty() }.take(2).joinToString("") { it.take(1) },
+            color = accent, fontWeight = FontWeight.Bold)
+        if (!credit.Id.isNullOrBlank() && !credit.PrimaryImageTag.isNullOrBlank()) {
+            val request = remember(api, credit, size) {
+                val person = Item(Id = credit.Id, ImageTags = mapOf("Primary" to credit.PrimaryImageTag))
+                ImageRequest.Builder(context).data(api.image(person, if (size > 80.dp) 320 else 180, false))
+                    .addHeader("Authorization", api.authorization).build()
+            }
+            AsyncImage(request, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        }
+    }
+}
+
+@Composable
+private fun Facts(title: TitleDetails) {
+    val (item, info) = title
+    val facts = listOf(
+        "Original title" to info.OriginalTitle?.takeUnless { it == item.Name },
+        "Tagline" to info.Taglines?.firstOrNull(),
+        "Released" to info.PremiereDate.dateLabel(),
+        "Critics" to info.CriticRating?.let { "${it.toInt()}%" },
+        "Studios" to info.Studios?.joinToString { it.Name },
+        "Made in" to info.ProductionLocations?.joinToString(),
+        "Video" to item.streams.firstOrNull { it.Type == "Video" }?.label,
+        "Audio" to item.streams.filter { it.Type == "Audio" }.joinToString { it.label },
+        "Subtitles" to item.streams.filter { it.Type == "Subtitle" }.joinToString { it.label }
+    ).filterNot { it.second.isNullOrBlank() }
+    if (facts.isEmpty()) return
+    var more by rememberSaveable(item.Id) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().animateContentSize().padding(vertical = 6.dp)) {
+        TextButton({ more = !more }, contentPadding = PaddingValues(horizontal = 2.dp)) {
+            Text(if (more) "Hide details  ▴" else "More details  ▾")
+        }
+        if (more) facts.forEach { (key, value) ->
+            Row(Modifier.padding(bottom = 8.dp)) {
+                Text(key, Modifier.width(106.dp), color = muted, fontSize = 13.sp)
+                Text(value.orEmpty(), fontSize = 14.sp)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun Credits(api: Jellyfin, title: TitleDetails, details: (String) -> Unit) {
+    val people = remember(title) { title.info.credits }
+    var selected by remember { mutableStateOf<Credit?>(null) }
+    if (people.isNotEmpty()) {
+        Text("Cast & crew", Modifier.padding(top = 12.dp, bottom = 12.dp),
+            fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(people) { credit ->
+                Column(Modifier.width(94.dp).clip(RoundedCornerShape(12.dp))
+                    .clickable(enabled = !credit.Id.isNullOrBlank()) { selected = credit },
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Portrait(api, credit, 70.dp)
+                    Text(credit.Name, Modifier.padding(top = 7.dp), fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        fontSize = 13.sp, lineHeight = 16.sp)
+                    Text(credit.description, color = muted, fontSize = 12.sp, lineHeight = 15.sp,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                }
+            }
+        }
+    }
+    Facts(title)
+    selected?.let { person ->
+        ModalBottomSheet(onDismissRequest = { selected = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            PersonProfile(api, person, title.item.Id) { selected = null; details(it) }
+        }
+    }
+}
+
+@Composable
+private fun PersonProfile(api: Jellyfin, person: Credit, current: String, open: (String) -> Unit) {
+    val id = person.Id ?: return
+    var bio by remember(id) { mutableStateOf<TitleDetails?>(null) }
+    var failed by remember(id) { mutableStateOf(false) }
+    var titles by remember(id) { mutableStateOf(emptyList<Item>()) }
+    LaunchedEffect(id) {
+        launch { titles = api.filmography(id).filterNot { it.Id == current } }
+        try { bio = withContext(Dispatchers.Default) { api.title(id) } }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { failed = true }
+    }
+    LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp, 4.dp, 20.dp, 30.dp)) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Portrait(api, person, 94.dp)
+                Column(Modifier.weight(1f).padding(start = 16.dp)) {
+                    Text(person.Name, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                    Text(person.description, color = accent)
+                }
+            }
+            if (failed) Text("Profile unavailable", Modifier.padding(top = 16.dp), color = muted)
+            else if (bio == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 16.dp))
+            bio?.let { profile ->
+                val dates = listOfNotNull(profile.info.PremiereDate.dateLabel(), profile.info.EndDate.dateLabel())
+                if (dates.isNotEmpty()) Text("Born " + dates.joinToString(" – "), Modifier.padding(top = 12.dp))
+                profile.info.ProductionLocations?.firstOrNull()?.let { Text(it, color = muted, fontSize = 14.sp) }
+                profile.item.Overview?.takeIf { it.isNotBlank() }?.let { Synopsis(it, 6) }
+            }
+        }
+        if (titles.isNotEmpty()) item {
+            Text("Also in your library", Modifier.padding(vertical = 12.dp), fontWeight = FontWeight.Bold)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(titles, key = { it.Id }) { film ->
+                    Column(Modifier.width(112.dp)) { Tile(api, film, false) { open(it.Id) } }
+                }
+            }
+        }
+    }
+}

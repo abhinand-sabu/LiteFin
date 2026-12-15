@@ -37,6 +37,8 @@ The MockWebServer tests run locally with synthetic credentials.
 
 Enter a complete server address including http:// or https://. A reverse proxy path is supported. The optional fallback must reach the same trusted server. The app probes each address for up to two seconds at startup and sign-in. Use the final server URL because the API client does not follow redirects.
 
+Movie and series pages show Jellyfin ratings, genres, cast and crew when available. Tap a portrait for a biography and other titles in your library. Tap the info icon beside an episode for its guest stars and technical details. Open More details for studios, release dates and track information.
+
 Tap an episode to play it or open a movie and press Play or Resume. Tap the video to toggle controls. Double-tap either half to seek ten seconds by default. Settings lets you choose Landscape, Portrait or System independently for fullscreen playback and browsing. These choices persist after logout.
 
 ## Home

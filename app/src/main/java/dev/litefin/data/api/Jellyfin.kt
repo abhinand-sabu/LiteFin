@@ -133,6 +133,19 @@ class Jellyfin(val base: String, private val device: String, private val session
         withTimeoutOrNull(1500) { pendingStop?.await() }
         return json.decodeFromString<Item>(request("Users/$uid/Items/$id"))
     }
+    suspend fun title(id: String): TitleDetails {
+        withTimeoutOrNull(1500) { pendingStop?.await() }
+        val data = json.parseToJsonElement(request("Users/$uid/Items/$id"))
+        return TitleDetails(json.decodeFromJsonElement(Item.serializer(), data),
+            json.decodeFromJsonElement(TitleInfo.serializer(), data))
+    }
+
+    suspend fun filmography(person: String): List<Item> {
+        val query = "$base/Users/$uid/Items".toHttpUrl().newBuilder()
+            .addQueryParameter("PersonIds", person).build().encodedQuery
+        return optionalItems("Users/$uid/Items?$query&Recursive=true&IncludeItemTypes=Movie,Series&SortBy=PremiereDate&SortOrder=Descending&Limit=24")
+    }
+
     suspend fun seasons(id: String) = items("Shows/$id/Seasons?UserId=$uid")
     suspend fun episodes(id: String, season: String) =
         items("Shows/$id/Episodes?SeasonId=$season&UserId=$uid&EnableUserData=true")

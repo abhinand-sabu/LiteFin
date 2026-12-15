@@ -9,6 +9,28 @@ import org.junit.Test
 import java.util.concurrent.TimeUnit
 
 class ApiTest {
+    @Test fun creditsAndDetailsUseOneRequest() = runBlocking {
+        MockWebServer().use { server ->
+            val base = normalize(server.url("/").toString())
+            val api = Jellyfin(base, "d", Session(base, "", "u", "token"))
+            server.enqueue(MockResponse().setBody("""{"Id":"s","Name":"Title","People":[
+                {"Name":"A","Type":"Director"},{"Name":"B","Type":"GuestStar","Role":"R"},
+                {"Name":"B","Type":"GuestStar","Role":"R"}],"CommunityRating":8.2,"Studios":[{"Name":"Studio"}]}"""))
+            val title = api.title("s")
+            assertEquals("Title", title.item.Name)
+            assertEquals(listOf("R","Director"), title.info.credits.map { it.description })
+            assertEquals("Studio", title.info.Studios?.single()?.Name)
+            assertEquals(1, server.requestCount)
+            server.enqueue(MockResponse().setBody("""{"Id":"m","People":null}"""))
+            assertTrue(api.title("m").info.credits.isEmpty())
+            server.enqueue(MockResponse().setBody("""{"Items":[{"Id":"s"}]}"""))
+            assertEquals("s", api.filmography("p").single().Id)
+            server.takeRequest()
+            server.takeRequest()
+            assertEquals("p", server.takeRequest().requestUrl!!.queryParameter("PersonIds"))
+        }
+    }
+
     @Test fun recentAndResumableStaySeparateFromNextEpisode() = runBlocking {
         MockWebServer().use { server ->
             val base = normalize(server.url("/").toString())

@@ -192,7 +192,7 @@ private fun Posters(api: Jellyfin, list: List<Item>, open: (Item) -> Unit, foote
 }
 
 @Composable
-fun DetailScreen(api: Jellyfin, id: String, revision: Int, play: (String) -> Unit, back: () -> Unit, download: (String) -> Unit) {
+fun DetailScreen(api: Jellyfin, id: String, revision: Int, play: (String) -> Unit, back: () -> Unit, details: (String) -> Unit, download: (String) -> Unit) {
     val context = LocalContext.current.applicationContext
     val states by remember(api) {
         val catalog = Downloads(context, api.account)
@@ -207,7 +207,8 @@ fun DetailScreen(api: Jellyfin, id: String, revision: Int, play: (String) -> Uni
     }.collectAsState(emptyMap())
     Column(safe) {
         Header("", back)
-        Load("detail", revision, { api.detail(id) }) { item ->
+        Load("detail", revision, { api.title(id) }) { title ->
+            val item = title.item
             if (item.Type == "Series") {
                 Load("seasons", id, { api.seasons(id) }) { seasons ->
                     var selected by rememberSaveable { mutableStateOf(seasons.firstOrNull()?.Id) }
@@ -217,7 +218,8 @@ fun DetailScreen(api: Jellyfin, id: String, revision: Int, play: (String) -> Uni
                     }) { episodes ->
                         val state = rememberLazyListState()
                         LazyColumn(state = state, contentPadding = PaddingValues(horizontal = 16.dp)) {
-                            item { Hero(api, item) }
+                            item { Hero(api, title) }
+                            item { Credits(api, title, details) }
                             item {
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     items(seasons) { s ->
@@ -235,6 +237,9 @@ fun DetailScreen(api: Jellyfin, id: String, revision: Int, play: (String) -> Uni
                                         Text(ep.Name, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                             fontWeight = FontWeight.Medium)
                                     }
+                                    IconButton({ details(ep.Id) }) {
+                                        Icon(Icons.Default.Info, "About ${ep.code}", tint = muted, modifier = Modifier.size(20.dp))
+                                    }
                                     val status = states[ep.Id]
                                     if (status == null) DownloadButton { download(ep.Id) }
                                     else IconButton({ download(ep.Id) }) {
@@ -251,12 +256,13 @@ fun DetailScreen(api: Jellyfin, id: String, revision: Int, play: (String) -> Uni
                 }
             } else {
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-                    Hero(api, item)
+                    Hero(api, title)
                     Button({ play(id) }, Modifier.fillMaxWidth().height(52.dp)) {
                         Icon(Icons.Default.PlayArrow, null)
                         Text(if (item.position > 0) "Resume" else "Play")
                     }
                     OutlinedButton({ download(id) }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text(states[id] ?: "Download") }
+                    Credits(api, title, details)
                     Spacer(Modifier.height(24.dp))
                 }
             }
@@ -265,10 +271,10 @@ fun DetailScreen(api: Jellyfin, id: String, revision: Int, play: (String) -> Uni
 }
 
 @Composable
-private fun Hero(api: Jellyfin, item: Item) {
+private fun Hero(api: Jellyfin, title: TitleDetails) {
+    val item = title.item
     Artwork(api, item, Modifier.fillMaxWidth().aspectRatio(1.78f), 960, true)
-    Text(item.Name, Modifier.padding(top = 16.dp), fontSize = 28.sp, fontWeight = FontWeight.Bold, lineHeight = 32.sp)
-    Text(listOfNotNull(item.ProductionYear?.toString(), item.minutes.takeIf { it.isNotBlank() })
-        .joinToString("  •  "), color = accent)
-    Text(item.Overview.orEmpty(), Modifier.padding(vertical = 14.dp), color = muted, lineHeight = 22.sp)
+    item.SeriesName?.let { Text("$it  ·  ${item.code}", Modifier.padding(top = 12.dp), color = accent) }
+    Text(item.Name, Modifier.padding(top = 10.dp), fontSize = 28.sp, fontWeight = FontWeight.Bold, lineHeight = 32.sp)
+    TitleSummary(title)
 }

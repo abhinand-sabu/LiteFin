@@ -173,7 +173,7 @@ private fun App(session: SessionModel) {
             }
             composable("search") { SearchScreen(api, open, back) }
             composable("library/{id}") { LibraryScreen(api, it.arguments!!.getString("id")!!, open, back) }
-            composable("detail/{id}") { DetailScreen(api, it.arguments!!.getString("id")!!, revision, play, back) { id -> nav.navigate("save/$id") } }
+            composable("detail/{id}") { DetailScreen(api, it.arguments!!.getString("id")!!, revision, play, back, { id -> nav.navigate("detail/$id") }) { id -> nav.navigate("save/$id") } }
             composable("play/{id}") {
                 var current by rememberSaveable { mutableStateOf(it.arguments!!.getString("id")!!) }
                 PlayerScreen(api, current, back, { next -> current = next }, { revision++ })
