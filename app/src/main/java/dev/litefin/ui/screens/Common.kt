@@ -124,13 +124,14 @@ fun Notice(message: String, retry: (() -> Unit)? = null) {
 }
 
 @Composable
-fun <T : Any> Load(name: String, key: Any, fetch: suspend () -> T, content: @Composable (T) -> Unit) {
+fun <T : Any> Load(name: String, key: Any, fetch: suspend () -> T, loading: (@Composable () -> Unit)? = null, content: @Composable (T) -> Unit) {
     val model = viewModel<ContentModel<T>>(key = name)
     LaunchedEffect(key) { model.load(key, retain = name == "home" || name == "detail" || name == "recent", fetch = fetch) }
     val error = model.error
     val value = model.value
     when {
         error != null -> Notice(error) { model.load(key, true, fetch = fetch) }
+        value == null && loading != null -> loading()
         value == null -> Box(Modifier.fillMaxSize(), Alignment.Center) {
             CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp)
         }

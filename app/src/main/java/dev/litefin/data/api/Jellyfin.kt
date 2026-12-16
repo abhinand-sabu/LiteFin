@@ -96,12 +96,19 @@ class Jellyfin(val base: String, private val device: String, private val session
         val resume = async { if (!showResume) emptyList() else items("Users/$uid/Items/Resume?Limit=12&MediaTypes=Video") }
         val next = async { if (!showNext) emptyList() else items("Shows/NextUp?UserId=$uid&Limit=12&EnableResumable=false") }
         val libraries = async { items("Users/$uid/Views") }
-        val recent = async {
-            if (!showResume) emptyList() else optionalItems(
-                "Users/$uid/Items?Recursive=true&IncludeItemTypes=Episode,Movie&SortBy=DatePlayed&SortOrder=Descending&Filters=IsPlayed&Limit=1")
-        }
+        val marks = if (showResume) sync?.movies().orEmpty() else emptyList()
         val active = resume.await().distinctBy { it.Id }
-        val resumeList = (active + recent.await().filter { it.UserData?.Played == true }).distinctBy { it.Id }
+            .map { row -> row.withBookmark(marks.find { it.id == row.Id }) }
+            .filter { it.UserData == null || it.position > 0 }
+            .map { if (it.UserData?.Played == true) it.copy(UserData = it.UserData.copy(Played = false)) else it }
+        val missing = marks.filterNot { mark -> active.any { it.Id == mark.id } }
+        val recovered = if (missing.isEmpty()) emptyList() else {
+            val rows = optionalItems("Users/$uid/Items?Ids=${missing.joinToString(",") { it.id }}&EnableUserData=true")
+            missing.mapNotNull { mark ->
+                rows.find { it.Id == mark.id }?.withBookmark(mark)?.takeIf { it.position > 0 && it.UserData?.Played != true }
+            }
+        }
+        val resumeList = (recovered + active).take(12)
         val resumeIds = resumeList.mapTo(hashSetOf()) { it.Id }
         val nextList = next.await().distinctBy { it.Id }.filterNot { it.Id in resumeIds }.toMutableList()
         // NextUp can omit a whole series when its current episode is resumable.
@@ -131,12 +138,13 @@ class Jellyfin(val base: String, private val device: String, private val session
 
     suspend fun detail(id: String): Item {
         withTimeoutOrNull(1500) { pendingStop?.await() }
-        return json.decodeFromString<Item>(request("Users/$uid/Items/$id"))
+        val item = json.decodeFromString<Item>(request("Users/$uid/Items/$id"))
+        return item.withBookmark(sync?.movies()?.find { it.id == id })
     }
     suspend fun title(id: String): TitleDetails {
         withTimeoutOrNull(1500) { pendingStop?.await() }
         val data = json.parseToJsonElement(request("Users/$uid/Items/$id"))
-        return TitleDetails(json.decodeFromJsonElement(Item.serializer(), data),
+        return TitleDetails(json.decodeFromJsonElement(Item.serializer(), data).withBookmark(sync?.movies()?.find { it.id == id }),
             json.decodeFromJsonElement(TitleInfo.serializer(), data))
     }
 
@@ -243,7 +251,7 @@ class Jellyfin(val base: String, private val device: String, private val session
     }
 
     // A single consumer preserves event order even after the player screen is disposed.
-    private data class Event(val path: String, val report: Report, val done: CompletableDeferred<Unit>?, val local: Boolean)
+    private data class Event(val path: String, val report: Report, val done: CompletableDeferred<Unit>?, val local: Boolean, val item: Item?)
     @Volatile private var pendingStop: CompletableDeferred<Unit>? = null
     internal val account get() = requireNotNull(session).account
     internal var sync: ProgressSync? = null
@@ -258,7 +266,7 @@ class Jellyfin(val base: String, private val device: String, private val session
             val scope = CoroutineScope(Dispatchers.IO)
             scope.launch {
                 for (event in queue) {
-                    try { sync?.checkpoint(event.report, event.path) }
+                    try { sync?.checkpoint(event.report, event.path, event.item) }
                     catch (_: IOException) { /* Still try live reporting if storage is full. */ }
                     if (event.local) event.done?.complete(Unit) else outgoing.send(event)
                 }
@@ -278,11 +286,11 @@ class Jellyfin(val base: String, private val device: String, private val session
     }
 
     fun report(path: String, id: String, playId: String, ms: Long, paused: Boolean,
-               transcode: Boolean = false, source: String = id, local: Boolean = false) {
+               transcode: Boolean = false, source: String = id, local: Boolean = false, item: Item? = null) {
         val done = if (path == "/Stopped") CompletableDeferred<Unit>() else null
         if (done != null) pendingStop = done
         val event = Event(path, Report(id, source, playId, ms.coerceAtLeast(0) * 10_000, paused,
-            PlayMethod = if (transcode) "Transcode" else "DirectPlay"), done, local)
+            PlayMethod = if (transcode) "Transcode" else "DirectPlay"), done, local, item)
         if (reports.trySend(event).isFailure) done?.complete(Unit)
     }
 

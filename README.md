@@ -43,7 +43,7 @@ Tap an episode to play it or open a movie and press Play or Resume. Tap the vide
 
 ## Home
 
-Continue Watching shows resumable videos and the most recently completed title with a Watch again label. Next Up stays separate. When Jellyfin omits the series you are watching, LiteFin checks for the episode after your current one.
+Continue Watching shows resumable videos. LiteFin keeps up to 12 account-specific movie bookmarks for early exits that Jellyfin omits. Bookmarks start at 10 seconds and clear at 90% of the runtime. A newer server play date takes priority. Empty rows hide automatically. Next Up stays separate. When Jellyfin omits the series you are watching, LiteFin checks for the episode after your current one.
 
 ## Settings
 
@@ -63,6 +63,8 @@ Playback → Reduce heat is enabled by default. It limits video decoding to hard
 For phones that struggle with HEVC, choose Original and enable Convert HEVC before playback. This starts recognized HEVC items at 4 Mb/s H.264 and leaves other formats on direct play. For a slow network, select Data saver in Artwork & storage.
 
 ## In the player
+
+Android Back closes the active player menu first, then returns from playback to Home. Drag the timeline for thumbnail previews. LiteFin uses Jellyfin trickplay sheets when available and tries bounded keyframe reads otherwise. If the format cannot supply a frame, the target time still appears. Picture-in-picture controls include ten-second skips on supported devices.
 
 Use the episode list in fullscreen to see thumbnails, season progress and watched checkmarks. Filter by Watched or Unwatched to narrow the list without changing watch history.
 

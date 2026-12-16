@@ -13,7 +13,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -57,12 +56,8 @@ private fun Group.matches(query: String): Boolean {
 
 @Composable
 private fun GroupIcon(group: Group) {
-    val tint = when (group) {
-        Group.Audio, Group.Gestures, Group.Video -> Color(0xFFFFAD8A)
-        Group.Text, Group.Online -> Color(0xFF70DCCA)
-        else -> accent
-    }
-    Box(Modifier.size(38.dp).background(tint.copy(alpha = .12f), RoundedCornerShape(12.dp)), Alignment.Center) {
+    val tint = MaterialTheme.colorScheme.onSurfaceVariant
+    Box(Modifier.size(38.dp).background(tint.copy(alpha = .06f), RoundedCornerShape(12.dp)), Alignment.Center) {
         if (group == Group.Text) Text("CC", color = tint, fontWeight = FontWeight.Bold)
         else Icon(group.icon, null, Modifier.size(22.dp), tint = tint)
     }
@@ -126,7 +121,7 @@ fun SettingsHome(api: Jellyfin, model: SessionModel, open: (String) -> Unit, bac
             }
             @Composable fun RowScope.Shortcut(group: Group, summary: String, tint: Color) {
                 Column(Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
-                    .background(Brush.linearGradient(listOf(tint.copy(.22f), MaterialTheme.colorScheme.surfaceContainer)))
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
                     .clickable { open(group.name) }.padding(16.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Icon(group.icon, null, tint = tint)
@@ -145,7 +140,7 @@ fun SettingsHome(api: Jellyfin, model: SessionModel, open: (String) -> Unit, bac
             }
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Shortcut(Group.Look, "${if (p.oled) "OLED" else "Charcoal"} · ${p.accent.name}", accent)
-                Shortcut(Group.Video, "${p.quality.title} · ${p.speed}×", Color(0xFFFFAD8A))
+                Shortcut(Group.Video, "${p.quality.title} · ${p.speed}×", accent)
             }
             Label("Watching")
             Block {
@@ -261,7 +256,6 @@ fun SettingsPage(name: String, api: Jellyfin, model: SessionModel, back: () -> U
                         Toggle("Continue Watching", p.resumeRow) { save(p.copy(resumeRow = it)) }
                         Toggle("Next Up", p.nextRow) { save(p.copy(nextRow = it)) }
                         Toggle("Libraries first", p.librariesFirst) { save(p.copy(librariesFirst = it)) }
-                        Toggle("Hide Next Up when empty", p.hideEmpty) { save(p.copy(hideEmpty = it)) }
                     }
                     Label("Artwork badges")
                     Block {

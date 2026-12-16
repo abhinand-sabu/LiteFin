@@ -28,7 +28,7 @@ internal enum class WatchFilter(val label: String) {
 }
 
 @Composable
-internal fun EpisodePanel(api: Jellyfin, item: Item, episodes: List<Item>, position: Long,
+internal fun EpisodePanel(api: Jellyfin, item: Item, episodes: List<Item>, following: Item?, position: Long,
                           duration: Long, close: () -> Unit, next: (String) -> Unit) {
     BackHandler(onBack = close)
     var filter by remember { mutableStateOf(WatchFilter.All) }
@@ -48,6 +48,17 @@ internal fun EpisodePanel(api: Jellyfin, item: Item, episodes: List<Item>, posit
                         fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                     Text("$watched of ${episodes.size} watched", color = muted, fontSize = 12.sp)
                     IconButton(close) { Icon(Icons.Default.Close, "Close episodes", Modifier.size(20.dp)) }
+                }
+                Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 8.dp)) {
+                    Text("Now · ${item.code}  ${item.Name}", color = accent, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
+                    Text("${time((duration - position).coerceAtLeast(0))} left · ${episodes.size} episodes",
+                        color = muted, fontSize = 12.sp)
+                    following?.let { ep ->
+                        Text("Next · ${ep.code}  ${ep.Name}  ${ep.minutes}", Modifier.fillMaxWidth()
+                            .clickable(onClickLabel = "Play next") { close(); next(ep.Id) }.padding(vertical = 5.dp),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
+                    }
                 }
                 Row(Modifier.padding(horizontal = 10.dp).fillMaxWidth().background(Color.Black.copy(alpha = .38f),
                     CircleShape).padding(3.dp)) {

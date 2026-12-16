@@ -54,6 +54,7 @@ import kotlinx.coroutines.flow.first
 
 @Composable
 fun PlayerScreen(api: Jellyfin, id: String, back: () -> Unit, next: (String) -> Unit, changed: () -> Unit, local: Boolean = false) {
+    androidx.activity.compose.BackHandler(onBack = back)
     val activity = LocalContext.current as Activity
     DisposableEffect(activity) {
         val window = activity.window
@@ -200,7 +201,7 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
     var remote by remember { mutableStateOf(false) }
     fun report(path: String) {
         if (!remote && started && !item.Id.startsWith("local-")) api.report(path, item.Id, playId, player.currentPosition, !player.playWhenReady,
-            c.quality != Quality.Original, item.sourceId, localUri != null)
+            c.quality != Quality.Original, item.sourceId, localUri != null, item)
     }
     fun switch(quality: Quality, audio: Int?) {
         c.panel = null
@@ -230,6 +231,7 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
         player.seekTo(target)
         position = player.currentPosition
     }
+    MiniControls(activity, player, playing, ::seek)
     DisposableEffect(player, owner) {
         val original = activity.window.attributes.screenBrightness
         c.brightness = if (original >= 0) original else runCatching {
@@ -394,8 +396,8 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { /* Next episode is optional. */ }
     }
-    LaunchedEffect(playing) {
-        while (playing) {
+    LaunchedEffect(started, remote, playId) {
+        while (started && !remote) {
             delay(10_000)
             report("/Progress")
         }
@@ -500,12 +502,12 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
                         if (localUri != null) Notice("Can’t play file. Check the SD card and folder access.")
                         else Notice("Playback failed. Try a different quality.") { switch(c.quality,c.audio) }
                     }
-                    loading -> Unit
+                    loading || dragging -> Unit
                     else -> Transport(c,player,playing,compact,
                         previous, following,next,::seek)
                 }
                 Column(Modifier.align(Alignment.BottomCenter)) {
-                    Timeline(position, duration, c, wide, { dragging = it }, ::seek)
+                    Timeline(api, item, localUri, position, duration, c, wide, { dragging = it }, ::seek)
                 }
             }
         }
@@ -515,7 +517,7 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
             }
             SpeedNotice(c)
             GestureIndicator(c)
-            if (c.panel == Panel.Episodes) EpisodePanel(api, item, episodes, position, duration, { c.panel = null }, next)
+            if (c.panel == Panel.Episodes) EpisodePanel(api, item, episodes, following, position, duration, { c.panel = null }, next)
             else PlayerPanel(c,player,tracks,item,::switch)
         }
     }
@@ -525,7 +527,7 @@ private fun Video(api: Jellyfin, item: Item, back: () -> Unit, next: (String) ->
 private fun BoxScope.SpeedNotice(c: Controls) {
     val speedLabel = if (c.prefs.holdSpeed == 2f) "2" else "${c.prefs.holdSpeed}"
     (if (c.speeding) "▶▶  ${speedLabel}×" else c.message)?.let {
-        Text(it, Modifier.align(Alignment.TopCenter).padding(top = 66.dp)
+        Text(it, Modifier.align(Alignment.TopCenter).displayCutoutPadding().padding(top = if (c.speeding) 6.dp else 66.dp)
             .background(Color.Black.copy(.85f), androidx.compose.foundation.shape.CircleShape)
             .padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 13.sp)
     }

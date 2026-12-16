@@ -42,7 +42,6 @@ data class Preferences(
     val showProgress: Boolean = true,
     val showWatched: Boolean = true,
     val librariesFirst: Boolean = false,
-    val hideEmpty: Boolean = true,
     val artwork: ArtworkSize = ArtworkSize.Standard,
     val quality: Quality = Quality.Original,
     val convertHevc: Boolean = false,

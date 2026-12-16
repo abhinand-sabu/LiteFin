@@ -29,6 +29,10 @@ enum class Quality(val title: String, val height: Int, val bitrate: Int) {
 }
 
 @Serializable
+data class PreviewGrid(val Width: Int = 0, val Height: Int = 0, val TileWidth: Int = 0,
+    val TileHeight: Int = 0, val ThumbnailCount: Int = 0, val Interval: Int = 0)
+
+@Serializable
 data class Item(
     val MediaStreams: List<Stream>? = null,
     val MediaSources: List<Source>? = null,
@@ -47,7 +51,8 @@ data class Item(
     val ParentIndexNumber: Int? = null,
     val IndexNumber: Int? = null,
     val BackdropImageTags: List<String>? = null,
-    val ImageTags: Map<String,String>? = null
+    val ImageTags: Map<String,String>? = null,
+    val Trickplay: Map<String, Map<String, PreviewGrid>>? = null
 ) {
     val sourceId get() = MediaSources?.firstOrNull()?.Id ?: Id
     val streams get() = MediaSources?.firstOrNull()?.MediaStreams ?: MediaStreams.orEmpty()

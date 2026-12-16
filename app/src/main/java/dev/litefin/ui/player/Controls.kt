@@ -157,7 +157,7 @@ private fun NativeTracks(player: Player, tracks: Tracks, type: Int, controls: Co
         repeat(group.length) { i ->
             val f = group.getTrackFormat(i)
             val language = f.language?.let { java.util.Locale.forLanguageTag(it).displayLanguage }
-            val title = listOfNotNull(f.label, language, f.sampleMimeType?.substringAfter('/'),
+            val title = listOfNotNull(if (text) f.label?.let { subtitleName(it) } else f.label, language, f.sampleMimeType?.substringAfter('/'),
                 f.channelCount.takeIf { it > 0 }?.let { "$it ch" }).filter { it.isNotBlank() }.distinct()
             val label = title.joinToString(" · ").ifBlank { "Track ${n+1}.${i+1}" }
             Choice(label, group.isTrackSelected(i) && (!text || controls.text == null), group.isTrackSupported(i)) {
@@ -212,12 +212,12 @@ internal fun MenuContent(c: Controls, player: Player, tracks: Tracks, item: Item
                 }
             }
             Panel.Text -> {
-                online.active?.let { Choice(it.Name ?: "Online track", true) { c.panel = Panel.Online } }
+                online.active?.let { Choice(subtitleName(it.Name, "Online track"), true) { c.panel = Panel.Online } }
                 Section("Tracks")
                 NativeTracks(player, tracks, C.TRACK_TYPE_TEXT, c)
                 val available = if (c.local) c.saved.map { it.track } else item.textTracks()
                 available.forEach { s ->
-                    Choice(s.label, c.text == s) {
+                    Choice(subtitleName(s.label), c.text == s) {
                         online.useLocal()
                         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
@@ -255,7 +255,7 @@ internal fun MenuContent(c: Controls, player: Player, tracks: Tracks, item: Item
                     Column(Modifier.fillMaxWidth().clickable(enabled = !online.busy) {
                         online.select(track)
                     }.padding(12.dp)) {
-                        Text(track.Name ?: track.ProviderName ?: "Subtitle", maxLines = 3,
+                        Text(subtitleName(track.Name, track.ProviderName ?: "Subtitle"), maxLines = 3,
                             color = if (online.active == track) accent else Color.White, fontWeight = FontWeight.Medium)
                         Text(listOfNotNull(track.ProviderName, track.normalizedFormat.uppercase(),
                             "Exact match".takeIf { track.IsHashMatch == true },

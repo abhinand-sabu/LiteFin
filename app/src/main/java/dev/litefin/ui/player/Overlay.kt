@@ -37,7 +37,7 @@ private enum class Symbol(val label: String, val path: String, val fill: Boolean
     Cast("Cast to TV","M2 8V4H22V20H14M2 12A8 8 0 0 1 10 20M2 16A4 4 0 0 1 6 20M2 20H2.2"),
     Pip("Picture in picture","M2 4H22V20H2ZM12 8H19V13H12ZM12 10.5H19"),
     Fit("Zoom to fill","M2 4H22V20H2ZM6 12V16H10M14 8H18V12"),
-    List("Episodes","M3 6H4M8 6H21M3 12H4M8 12H21M3 18H4M8 18H21"),
+    List("Episode queue","M3 6H4M8 6H21M3 12H4M8 12H21M3 18H4M8 18H21"),
     Speed("Playback speed","M3 18C-3 2 22 0 21 15L20 18H3M10 15L19 5"),
     Audio("Audio","M3 11V13M7.5 7V17M12 3V21M16.5 7V17M21 11V13"),
     CC("Subtitles",""),
@@ -232,13 +232,14 @@ internal fun BoxScope.Transport(c: Controls, player: Player, playing: Boolean, c
 }
 
 @Composable
-internal fun Timeline(current: Long, duration: Long, c: Controls, wide: Boolean, drag: (Boolean) -> Unit, seek: (Long) -> Unit) {
+internal fun Timeline(api: dev.litefin.data.api.Jellyfin, item: Item, uri: String?, current: Long, duration: Long, c: Controls, wide: Boolean, drag: (Boolean) -> Unit, seek: (Long) -> Unit) {
     var preview by remember { mutableStateOf<Long?>(null) }
     val position = preview ?: current
     val performSeek by rememberUpdatedState(seek)
     val end = (System.currentTimeMillis() + ((duration-position)/c.speed).toLong()) / 60000
     val clock = remember(end) { SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(end*60000)) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 0.dp)) {
+        preview?.let { ScrubPreview(api, item, uri, it, duration) }
         val trackColor = accent
         Canvas(Modifier.fillMaxWidth().height(36.dp).pointerInput(duration) {
             awaitEachGesture {

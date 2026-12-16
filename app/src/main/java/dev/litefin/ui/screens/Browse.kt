@@ -77,10 +77,10 @@ fun HomeScreen(api: Jellyfin, revision: Int, open: (Item) -> Unit, library: (Str
                         LibraryNav(home.libraries, library)
                     }
                     if (prefs.librariesFirst) libraries()
-                    if (prefs.resumeRow) item("resume") {
+                    if (prefs.resumeRow && home.resume.isNotEmpty()) item("resume") {
                         Shelf(api, "Continue Watching", home.resume, continueRow = true, open = open)
                     }
-                    if (prefs.nextRow && (!prefs.hideEmpty || home.next.isNotEmpty()))
+                    if (prefs.nextRow && home.next.isNotEmpty())
                         item("next") { Shelf(api, "Next Up", home.next, open = open) }
                     if (!prefs.librariesFirst) libraries()
                     item("latest") {
@@ -104,7 +104,6 @@ fun HomeScreen(api: Jellyfin, revision: Int, open: (Item) -> Unit, library: (Str
 @Composable
 private fun Shelf(api: Jellyfin, title: String, list: List<Item>, continueRow: Boolean = false, open: (Item) -> Unit) {
     Text(title, Modifier.padding(16.dp, 8.dp), fontWeight = FontWeight.Bold, fontSize = 20.sp)
-    if (list.isEmpty()) Notice("Nothing here yet")
     val width = if (continueRow && list.size > 1)
         ((androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 44) / 2).coerceIn(132, 204)
     else 204
@@ -113,7 +112,6 @@ private fun Shelf(api: Jellyfin, title: String, list: List<Item>, continueRow: B
         items(list, key = { it.Id }) {
             Column(Modifier.width(width.dp)) {
                 Tile(api, it, true, open)
-                if (continueRow && it.UserData?.Played == true) Text("Watch again", color = accent, fontSize = 12.sp)
             }
         }
     }
@@ -192,7 +190,7 @@ private fun Posters(api: Jellyfin, list: List<Item>, open: (Item) -> Unit, foote
 }
 
 @Composable
-fun DetailScreen(api: Jellyfin, id: String, revision: Int, play: (String) -> Unit, back: () -> Unit, details: (String) -> Unit, download: (String) -> Unit) {
+fun DetailScreen(api: Jellyfin, id: String, kind: String, revision: Int, play: (String) -> Unit, back: () -> Unit, details: (Item) -> Unit, download: (String) -> Unit) {
     val context = LocalContext.current.applicationContext
     val states by remember(api) {
         val catalog = Downloads(context, api.account)
@@ -207,61 +205,71 @@ fun DetailScreen(api: Jellyfin, id: String, revision: Int, play: (String) -> Uni
     }.collectAsState(emptyMap())
     Column(safe) {
         Header("", back)
-        Load("detail", revision, { api.title(id) }) { title ->
+        Load("detail", revision, { api.title(id) }, loading = { DetailSkeleton(kind) }) { title ->
             val item = title.item
             if (item.Type == "Series") {
-                Load("seasons", id, { api.seasons(id) }) { seasons ->
-                    var selected by rememberSaveable { mutableStateOf(seasons.firstOrNull()?.Id) }
-                    val season = selected
-                    Load("episodes", season to revision, {
-                        if (season == null) emptyList() else api.episodes(id, season)
-                    }) { episodes ->
-                        val state = rememberLazyListState()
-                        LazyColumn(state = state, contentPadding = PaddingValues(horizontal = 16.dp)) {
-                            item { Hero(api, title) }
-                            item { Credits(api, title, details) }
-                            item {
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(seasons) { s ->
-                                        FilterChip(selected == s.Id, { selected = s.Id }, { Text(s.Name) })
-                                    }
-                                }
+                val seasonModel = viewModel<ContentModel<List<Item>>>(key = "seasons")
+                val episodeModel = viewModel<ContentModel<List<Item>>>(key = "episodes")
+                val seasons = seasonModel.value.orEmpty()
+                var choice by rememberSaveable(id) { mutableStateOf<String?>(null) }
+                val selected = choice ?: seasons.firstOrNull()?.Id
+                fun loadSeasons() = seasonModel.load(id, true) { api.seasons(id) }
+                fun loadEpisodes() = episodeModel.load(selected to revision, true) {
+                    if (selected == null) emptyList() else api.episodes(id, selected)
+                }
+                LaunchedEffect(id) { if (seasonModel.value == null) loadSeasons() }
+                LaunchedEffect(selected, revision) { if (selected != null) loadEpisodes() }
+                val episodes = episodeModel.value.orEmpty()
+                LazyColumn {
+                    item { Hero(api, title) }
+                    item { Credits(api, title, details) }
+                    item {
+                        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(seasons) { season ->
+                                FilterChip(selected == season.Id, { choice = season.Id }, { Text(season.Name) })
                             }
-                            if (episodes.isEmpty()) item { Notice("No episodes available") }
-                            items(episodes, key = { it.Id }) { ep ->
-                                Row(Modifier.fillMaxWidth().clickable { play(ep.Id) }.padding(vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Artwork(api, ep, Modifier.width(124.dp).aspectRatio(1.77f))
-                                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                        Text("${ep.code}   ${ep.minutes}", color = accent, fontSize = 12.sp)
-                                        Text(ep.Name, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                            fontWeight = FontWeight.Medium)
-                                    }
-                                    IconButton({ details(ep.Id) }) {
-                                        Icon(Icons.Default.Info, "About ${ep.code}", tint = muted, modifier = Modifier.size(20.dp))
-                                    }
-                                    val status = states[ep.Id]
-                                    if (status == null) DownloadButton { download(ep.Id) }
-                                    else IconButton({ download(ep.Id) }) {
-                                        when (status) {
-                                            "Downloaded" -> Icon(Icons.Default.Check, "Downloaded · Open downloads", tint = accent)
-                                            "Downloading" -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                                            else -> Icon(Icons.Default.Refresh, status, tint = accent)
-                                        }
-                                    }
+                        }
+                    }
+                    when {
+                        seasonModel.error != null -> item { Notice(seasonModel.error.orEmpty(), ::loadSeasons) }
+                        episodeModel.error != null -> item { Notice(episodeModel.error.orEmpty(), ::loadEpisodes) }
+                        seasonModel.value == null || (selected != null && episodeModel.value == null) ->
+                            item { EpisodeSkeleton() }
+                        episodes.isEmpty() -> item { Notice("No episodes available") }
+                    }
+                    items(episodes, key = { it.Id }) { ep ->
+                        Row(Modifier.fillMaxWidth().clickable { play(ep.Id) }.padding(16.dp, 10.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Artwork(api, ep, Modifier.width(124.dp).aspectRatio(1.77f))
+                            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                Text("${ep.code}   ${ep.minutes}", color = accent, fontSize = 12.sp)
+                                Text(ep.Name, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                    fontWeight = FontWeight.Medium)
+                            }
+                            IconButton({ details(ep) }) {
+                                Icon(Icons.Default.Info, "About ${ep.code}", tint = muted, modifier = Modifier.size(20.dp))
+                            }
+                            val status = states[ep.Id]
+                            if (status == null) DownloadButton { download(ep.Id) }
+                            else IconButton({ download(ep.Id) }) {
+                                when (status) {
+                                    "Downloaded" -> Icon(Icons.Default.Check, "Downloaded · Open downloads", tint = accent)
+                                    "Downloading" -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                                    else -> Icon(Icons.Default.Refresh, status, tint = accent)
                                 }
                             }
                         }
                     }
                 }
             } else {
-                Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     Hero(api, title)
-                    Button({ play(id) }, Modifier.fillMaxWidth().height(52.dp)) {
+                    Button({ play(id) }, Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(52.dp)) {
                         Icon(Icons.Default.PlayArrow, null)
                         Text(if (item.position > 0) "Resume" else "Play")
                     }
-                    OutlinedButton({ download(id) }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text(states[id] ?: "Download") }
+                    OutlinedButton({ download(id) }, Modifier.fillMaxWidth().padding(16.dp, 8.dp, 16.dp, 0.dp)) { Text(states[id] ?: "Download") }
                     Credits(api, title, details)
                     Spacer(Modifier.height(24.dp))
                 }
@@ -274,7 +282,9 @@ fun DetailScreen(api: Jellyfin, id: String, revision: Int, play: (String) -> Uni
 private fun Hero(api: Jellyfin, title: TitleDetails) {
     val item = title.item
     Artwork(api, item, Modifier.fillMaxWidth().aspectRatio(1.78f), 960, true)
-    item.SeriesName?.let { Text("$it  ·  ${item.code}", Modifier.padding(top = 12.dp), color = accent) }
-    Text(item.Name, Modifier.padding(top = 10.dp), fontSize = 28.sp, fontWeight = FontWeight.Bold, lineHeight = 32.sp)
-    TitleSummary(title)
+    Column(Modifier.padding(horizontal = 16.dp)) {
+        item.SeriesName?.let { Text("$it  ·  ${item.code}", Modifier.padding(top = 12.dp), color = accent) }
+        Text(item.Name, Modifier.padding(top = 10.dp), fontSize = 28.sp, fontWeight = FontWeight.Bold, lineHeight = 32.sp)
+        TitleSummary(title)
+    }
 }

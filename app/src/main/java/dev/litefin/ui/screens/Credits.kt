@@ -106,13 +106,13 @@ private fun Facts(title: TitleDetails) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun Credits(api: Jellyfin, title: TitleDetails, details: (String) -> Unit) {
+internal fun Credits(api: Jellyfin, title: TitleDetails, details: (Item) -> Unit) {
     val people = remember(title) { title.info.credits }
     var selected by remember { mutableStateOf<Credit?>(null) }
     if (people.isNotEmpty()) {
-        Text("Cast & crew", Modifier.padding(top = 12.dp, bottom = 12.dp),
+        Text("Cast & crew", Modifier.padding(16.dp, 12.dp),
             fontWeight = FontWeight.Bold, fontSize = 18.sp)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(people) { credit ->
                 Column(Modifier.width(94.dp).clip(RoundedCornerShape(12.dp))
                     .clickable(enabled = !credit.Id.isNullOrBlank()) { selected = credit },
@@ -127,7 +127,7 @@ internal fun Credits(api: Jellyfin, title: TitleDetails, details: (String) -> Un
             }
         }
     }
-    Facts(title)
+    Column(Modifier.padding(horizontal = 16.dp)) { Facts(title) }
     selected?.let { person ->
         ModalBottomSheet(onDismissRequest = { selected = null },
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -138,7 +138,7 @@ internal fun Credits(api: Jellyfin, title: TitleDetails, details: (String) -> Un
 }
 
 @Composable
-private fun PersonProfile(api: Jellyfin, person: Credit, current: String, open: (String) -> Unit) {
+private fun PersonProfile(api: Jellyfin, person: Credit, current: String, open: (Item) -> Unit) {
     val id = person.Id ?: return
     var bio by remember(id) { mutableStateOf<TitleDetails?>(null) }
     var failed by remember(id) { mutableStateOf(false) }
@@ -171,9 +171,62 @@ private fun PersonProfile(api: Jellyfin, person: Credit, current: String, open: 
             Text("Also in your library", Modifier.padding(vertical = 12.dp), fontWeight = FontWeight.Bold)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(titles, key = { it.Id }) { film ->
-                    Column(Modifier.width(112.dp)) { Tile(api, film, false) { open(it.Id) } }
+                    Column(Modifier.width(112.dp)) { Tile(api, film, false) { open(it) } }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun Placeholder(modifier: Modifier, radius: Dp = 6.dp) {
+    Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(radius)))
+}
+
+@Composable
+internal fun EpisodeSkeleton() {
+    Column(Modifier.padding(horizontal = 16.dp)) {
+        repeat(3) {
+            Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Placeholder(Modifier.width(124.dp).aspectRatio(1.77f), 10.dp)
+                Column(Modifier.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Placeholder(Modifier.width(82.dp).height(12.dp))
+                    Placeholder(Modifier.fillMaxWidth(.7f).height(16.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DetailSkeleton(kind: String) {
+    Column(Modifier.verticalScroll(rememberScrollState())) {
+        Placeholder(Modifier.fillMaxWidth().aspectRatio(1.78f), 10.dp)
+        Column(Modifier.padding(16.dp, 10.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            if (kind == "Episode") Placeholder(Modifier.fillMaxWidth(.45f).height(16.dp))
+            Placeholder(Modifier.fillMaxWidth(.72f).height(32.dp))
+            Placeholder(Modifier.fillMaxWidth(.58f).height(15.dp))
+            Placeholder(Modifier.fillMaxWidth(.4f).height(15.dp))
+            repeat(3) { Placeholder(Modifier.fillMaxWidth(if (it == 2) .65f else 1f).height(13.dp)) }
+            if (kind != "Series") {
+                Placeholder(Modifier.fillMaxWidth().height(52.dp), 26.dp)
+                Placeholder(Modifier.fillMaxWidth().height(42.dp), 22.dp)
+            }
+        }
+        Text("Cast & crew", Modifier.padding(16.dp, 12.dp), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(7) {
+                Column(Modifier.width(94.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Placeholder(Modifier.size(70.dp), 35.dp)
+                    Placeholder(Modifier.width(82.dp).height(13.dp))
+                    Placeholder(Modifier.width(52.dp).height(11.dp))
+                }
+            }
+        }
+        if (kind == "Series") {
+            Placeholder(Modifier.padding(16.dp).width(100.dp).height(36.dp))
+            EpisodeSkeleton()
         }
     }
 }

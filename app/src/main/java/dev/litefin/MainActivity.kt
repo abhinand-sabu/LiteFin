@@ -122,11 +122,18 @@ private fun App(session: SessionModel) {
             when (it.Type) {
                 "CollectionFolder", "Folder", "UserView", "BoxSet" -> nav.navigate("library/${it.Id}")
                 "Episode" -> play(it.Id)
-                "Season" -> nav.navigate("detail/${it.SeriesId ?: it.Id}")
-                else -> nav.navigate("detail/${it.Id}")
+                "Season" -> nav.navigate("detail/${it.SeriesId ?: it.Id}/Series")
+                else -> nav.navigate("detail/${it.Id}/${it.Type.ifBlank { "Movie" }}")
             }
         }
         val back: () -> Unit = { nav.popBackStack() }
+        val exitPlayer: () -> Unit = {
+            if (nav.currentDestination?.route in listOf("play/{id}", "offline/{id}")) {
+                if (!nav.popBackStack("home", inclusive = false)) {
+                    nav.navigate("home") { launchSingleTop = true }
+                }
+            }
+        }
         // Keep the underlying screen painted until the page above it is opaque.
         // Player navigation owns the orientation switch and must not overlap another screen.
         fun browsing(from: String?, to: String?) =
@@ -163,7 +170,7 @@ private fun App(session: SessionModel) {
             composable("save/{id}") { DownloadsScreen(api, it.arguments!!.getString("id"), local, back) }
             composable("offline/{id}") {
                 var current by rememberSaveable { mutableStateOf(it.arguments!!.getString("id")!!) }
-                key(current) { PlayerScreen(api, current, back, { current = it }, { revision++ }, true) }
+                key(current) { PlayerScreen(api, current, exitPlayer, { current = it }, { revision++ }, true) }
             }
             composable("settings") {
                 SettingsHome(api, session, { nav.navigate("settings/$it") }, back)
@@ -173,10 +180,14 @@ private fun App(session: SessionModel) {
             }
             composable("search") { SearchScreen(api, open, back) }
             composable("library/{id}") { LibraryScreen(api, it.arguments!!.getString("id")!!, open, back) }
-            composable("detail/{id}") { DetailScreen(api, it.arguments!!.getString("id")!!, revision, play, back, { id -> nav.navigate("detail/$id") }) { id -> nav.navigate("save/$id") } }
+            composable("detail/{id}/{kind}") { entry ->
+                val args = requireNotNull(entry.arguments)
+                DetailScreen(api, args.getString("id")!!, args.getString("kind")!!, revision, play, back,
+                    { item -> nav.navigate("detail/${item.Id}/${item.Type}") }) { nav.navigate("save/$it") }
+            }
             composable("play/{id}") {
                 var current by rememberSaveable { mutableStateOf(it.arguments!!.getString("id")!!) }
-                PlayerScreen(api, current, back, { next -> current = next }, { revision++ })
+                PlayerScreen(api, current, exitPlayer, { next -> current = next }, { revision++ })
             }
         }
     }

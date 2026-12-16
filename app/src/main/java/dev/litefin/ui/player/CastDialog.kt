@@ -111,7 +111,7 @@ internal fun CastDialog(api: Jellyfin, item: Item, player: Player, controls: Con
     var finished by remember { mutableStateOf(false) }
     var handedOff by remember { mutableStateOf(false) }
     fun report(path: String) {
-        api.report(path, item.Id, id, position, paused, true, item.sourceId)
+        api.report(path, item.Id, id, position, paused, true, item.sourceId, item = item)
     }
     fun dismiss() = close(position)
     LaunchedEffect(Unit) {

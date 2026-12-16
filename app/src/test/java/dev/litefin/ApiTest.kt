@@ -47,7 +47,7 @@ class ApiTest {
                 }
             }
             val home = api.home()
-            assertEquals(listOf("4","3"), home.resume.map { it.Id })
+            assertEquals(listOf("4"), home.resume.map { it.Id })
             assertEquals(listOf("5"), home.next.map { it.Id })
         }
     }

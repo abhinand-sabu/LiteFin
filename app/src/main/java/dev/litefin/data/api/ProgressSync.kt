@@ -35,10 +35,19 @@ internal class ProgressSync(private val context: Context, private val account: S
         WorkManager.getInstance(context).enqueueUniqueWork("progress.$account", ExistingWorkPolicy.REPLACE, work)
     }
 
-    suspend fun checkpoint(report: Report, path: String) {
+    private val movies = stringPreferencesKey("movies.$account")
+    suspend fun movies(): List<MovieBookmark> = context.store.data.first()[movies]?.let {
+        Json.decodeFromString<List<MovieBookmark>>(it)
+    }.orEmpty()
+
+    suspend fun checkpoint(report: Report, path: String, item: Item?) {
         val stopped = path == "/Stopped"
         val value = Checkpoint(report, if (stopped) null else processId, System.currentTimeMillis())
         context.store.edit {
+            if (item?.Type == "Movie") {
+                val old = it[movies]?.let { raw -> Json.decodeFromString<List<MovieBookmark>>(raw) }.orEmpty()
+                it[movies] = Json.encodeToString(updatedMovies(old, item, report.PositionTicks / 10000, value.savedAt))
+            }
             it[key(report.ItemId)] = Json.encodeToString(value)
             it[bookmark(report.ItemId)] = report.PositionTicks / 10_000
         }
@@ -110,4 +119,27 @@ class ProgressWorker(context: Context, params: WorkerParameters) : CoroutineWork
         catch (e: HttpError) { if (e.status in listOf(401,403,404)) Result.failure() else Result.retry() }
         catch (_: java.io.IOException) { Result.retry() }
     }
+}
+
+@Serializable
+internal data class MovieBookmark(val id: String, val ms: Long, val savedAt: Long)
+
+internal fun updatedMovies(old: List<MovieBookmark>, item: Item, position: Long, now: Long): List<MovieBookmark> {
+    val duration = (item.RunTimeTicks ?: 0L) / 10000
+    if (item.Type != "Movie" || duration <= 0) return old
+    val remaining = old.filterNot { it.id == item.Id }
+    return when {
+        position >= duration * .90 -> remaining
+        position < 10000 -> old
+        else -> (listOf(MovieBookmark(item.Id, position, now)) + remaining).take(12)
+    }
+}
+
+internal fun Item.withBookmark(mark: MovieBookmark?): Item {
+    if (Type != "Movie" || mark == null || mark.id != Id || position > 0 ||
+        !shouldReplay(mark.savedAt, UserData?.LastPlayedDate)) return this
+    val duration = (RunTimeTicks ?: 0L) / 10000
+    if (mark.ms !in 10000L until (duration * .90).toLong()) return this
+    return copy(UserData = (UserData ?: dev.litefin.data.api.UserData()).copy(
+        PlaybackPositionTicks = mark.ms * 10000, Played = false))
 }
