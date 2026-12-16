@@ -5,7 +5,11 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
@@ -104,7 +108,6 @@ private fun Facts(title: TitleDetails) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun Credits(api: Jellyfin, title: TitleDetails, details: (Item) -> Unit) {
     val people = remember(title) { title.info.credits }
@@ -129,10 +132,27 @@ internal fun Credits(api: Jellyfin, title: TitleDetails, details: (Item) -> Unit
     }
     Column(Modifier.padding(horizontal = 16.dp)) { Facts(title) }
     selected?.let { person ->
-        ModalBottomSheet(onDismissRequest = { selected = null },
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-            PersonProfile(api, person, title.item.Id) { selected = null; details(it) }
+        val close = { selected = null }
+        // Keep the window geometry independent of both asynchronous responses.
+        Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(Modifier.widthIn(max = 500.dp).fillMaxWidth(.92f).fillMaxHeight(.64f),
+                shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                Column {
+                    Row(Modifier.fillMaxWidth().padding(20.dp, 16.dp, 6.dp, 16.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Portrait(api, person, 72.dp)
+                        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                            Text(person.Name, fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(person.description, color = accent, fontSize = 14.sp,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        IconButton(onClick = close) { Icon(Icons.Default.Close, "Close profile") }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .09f))
+                    PersonProfile(api, person, title.item.Id) { close(); details(it) }
+                }
+            }
         }
     }
 }
@@ -148,15 +168,8 @@ private fun PersonProfile(api: Jellyfin, person: Credit, current: String, open: 
     }
     val bio = profileModel.value
     val titles = films.value
-    LazyColumn(Modifier.fillMaxWidth().animateContentSize(), contentPadding = PaddingValues(20.dp, 4.dp, 20.dp, 30.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp, 4.dp, 20.dp, 20.dp)) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Portrait(api, person, 94.dp)
-                Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                    Text(person.Name, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-                    Text(person.description, color = accent)
-                }
-            }
             if (profileModel.error != null) Text("Profile unavailable", Modifier.padding(top = 16.dp), color = muted)
             else if (bio == null) {
                 Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -170,18 +183,9 @@ private fun PersonProfile(api: Jellyfin, person: Credit, current: String, open: 
                 val dates = listOfNotNull(profile.info.PremiereDate.dateLabel(), profile.info.EndDate.dateLabel())
                 if (dates.isNotEmpty()) Text("Born " + dates.joinToString(" – "), Modifier.padding(top = 12.dp))
                 profile.info.ProductionLocations?.firstOrNull()?.let { Text(it, color = muted, fontSize = 14.sp) }
-                profile.item.Overview?.takeIf { it.isNotBlank() }?.let { Synopsis(it, 6) }
-            }
-        }
-        if (titles == null && films.error == null) item {
-            Placeholder(Modifier.padding(vertical = 14.dp).width(144.dp).height(16.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(4) {
-                    Column(Modifier.width(112.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Placeholder(Modifier.fillMaxWidth().aspectRatio(.67f), 12.dp)
-                        Placeholder(Modifier.width(92.dp).height(14.dp))
-                    }
-                }
+                val overview = profile.item.Overview?.trim().orEmpty()
+                Text(overview.ifEmpty { "No biography available." }, Modifier.padding(vertical = 12.dp),
+                    color = muted, fontSize = 14.sp, lineHeight = 21.sp)
             }
         }
         if (!titles.isNullOrEmpty()) item {
