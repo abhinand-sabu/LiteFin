@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.*
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import dev.litefin.data.api.*
-import kotlinx.coroutines.*
+import androidx.lifecycle.viewmodel.compose.viewModel
 import java.time.LocalDate
 import java.time.format.*
 
@@ -140,16 +140,15 @@ internal fun Credits(api: Jellyfin, title: TitleDetails, details: (Item) -> Unit
 @Composable
 private fun PersonProfile(api: Jellyfin, person: Credit, current: String, open: (Item) -> Unit) {
     val id = person.Id ?: return
-    var bio by remember(id) { mutableStateOf<TitleDetails?>(null) }
-    var failed by remember(id) { mutableStateOf(false) }
-    var titles by remember(id) { mutableStateOf(emptyList<Item>()) }
+    val profileModel = viewModel<ContentModel<TitleDetails>>(key = "bio-$id")
+    val films = viewModel<ContentModel<List<Item>>>(key = "films-$id")
     LaunchedEffect(id) {
-        launch { titles = api.filmography(id).filterNot { it.Id == current } }
-        try { bio = withContext(Dispatchers.Default) { api.title(id) } }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { failed = true }
+        profileModel.load(id, force = profileModel.error != null) { api.title(id) }
+        films.load(id) { api.filmography(id).filterNot { it.Id == current } }
     }
-    LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp, 4.dp, 20.dp, 30.dp)) {
+    val bio = profileModel.value
+    val titles = films.value
+    LazyColumn(Modifier.fillMaxWidth().animateContentSize(), contentPadding = PaddingValues(20.dp, 4.dp, 20.dp, 30.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Portrait(api, person, 94.dp)
@@ -158,8 +157,15 @@ private fun PersonProfile(api: Jellyfin, person: Credit, current: String, open: 
                     Text(person.description, color = accent)
                 }
             }
-            if (failed) Text("Profile unavailable", Modifier.padding(top = 16.dp), color = muted)
-            else if (bio == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 16.dp))
+            if (profileModel.error != null) Text("Profile unavailable", Modifier.padding(top = 16.dp), color = muted)
+            else if (bio == null) {
+                Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Placeholder(Modifier.fillMaxWidth(.52f).height(16.dp))
+                    Placeholder(Modifier.fillMaxWidth(.38f).height(14.dp))
+                    Spacer(Modifier.height(4.dp))
+                    repeat(6) { Placeholder(Modifier.fillMaxWidth(if (it == 5) .62f else 1f).height(13.dp)) }
+                }
+            }
             bio?.let { profile ->
                 val dates = listOfNotNull(profile.info.PremiereDate.dateLabel(), profile.info.EndDate.dateLabel())
                 if (dates.isNotEmpty()) Text("Born " + dates.joinToString(" – "), Modifier.padding(top = 12.dp))
@@ -167,7 +173,18 @@ private fun PersonProfile(api: Jellyfin, person: Credit, current: String, open: 
                 profile.item.Overview?.takeIf { it.isNotBlank() }?.let { Synopsis(it, 6) }
             }
         }
-        if (titles.isNotEmpty()) item {
+        if (titles == null && films.error == null) item {
+            Placeholder(Modifier.padding(vertical = 14.dp).width(144.dp).height(16.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(4) {
+                    Column(Modifier.width(112.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Placeholder(Modifier.fillMaxWidth().aspectRatio(.67f), 12.dp)
+                        Placeholder(Modifier.width(92.dp).height(14.dp))
+                    }
+                }
+            }
+        }
+        if (!titles.isNullOrEmpty()) item {
             Text("Also in your library", Modifier.padding(vertical = 12.dp), fontWeight = FontWeight.Bold)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(titles, key = { it.Id }) { film ->

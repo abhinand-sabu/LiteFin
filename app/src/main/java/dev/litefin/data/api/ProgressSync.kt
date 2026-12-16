@@ -35,6 +35,11 @@ internal class ProgressSync(private val context: Context, private val account: S
         WorkManager.getInstance(context).enqueueUniqueWork("progress.$account", ExistingWorkPolicy.REPLACE, work)
     }
 
+    private val episodes = stringPreferencesKey("episodes.$account")
+    suspend fun episodes() = context.store.data.first()[episodes]?.let {
+        Json.decodeFromString<List<EpisodeStart>>(it)
+    }.orEmpty()
+
     private val movies = stringPreferencesKey("movies.$account")
     suspend fun movies(): List<MovieBookmark> = context.store.data.first()[movies]?.let {
         Json.decodeFromString<List<MovieBookmark>>(it)
@@ -47,6 +52,14 @@ internal class ProgressSync(private val context: Context, private val account: S
             if (item?.Type == "Movie") {
                 val old = it[movies]?.let { raw -> Json.decodeFromString<List<MovieBookmark>>(raw) }.orEmpty()
                 it[movies] = Json.encodeToString(updatedMovies(old, item, report.PositionTicks / 10000, value.savedAt))
+            }
+            // Short sessions can be absent from both Resume and DatePlayed.
+            if (item?.Type == "Episode" && item.SeriesId != null && report.PositionTicks >= 100_000_000L) {
+                val old = it[episodes]?.let { raw -> Json.decodeFromString<List<EpisodeStart>>(raw) }.orEmpty()
+                if (stopped || old.firstOrNull()?.id != item.Id || path.isEmpty()) {
+                    val start = EpisodeStart(item.Id, item.SeriesId, item.ParentIndexNumber, item.IndexNumber, value.savedAt)
+                    it[episodes] = Json.encodeToString((listOf(start) + old.filterNot { e -> e.series == start.series }).take(12))
+                }
             }
             it[key(report.ItemId)] = Json.encodeToString(value)
             it[bookmark(report.ItemId)] = report.PositionTicks / 10_000

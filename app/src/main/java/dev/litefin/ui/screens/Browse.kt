@@ -20,6 +20,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.*
@@ -120,9 +122,19 @@ private fun Shelf(api: Jellyfin, title: String, list: List<Item>, continueRow: B
 @Composable
 fun SearchScreen(api: Jellyfin, open: (Item) -> Unit, back: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    var firstEntry by rememberSaveable { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        if (firstEntry) {
+            focus.requestFocus()
+            keyboard?.show()
+            firstEntry = false
+        }
+    }
     Column(safe) {
         Header("Search", back)
-        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+        OutlinedTextField(query, { query = it }, Modifier.focusRequester(focus).fillMaxWidth().padding(horizontal = 14.dp),
             singleLine = true, placeholder = { Text("Movies, series and episodes") },
             leadingIcon = { Icon(Icons.Default.Search, null) }, shape = RoundedCornerShape(16.dp))
         val term = query.trim()
@@ -134,8 +146,16 @@ fun SearchScreen(api: Jellyfin, open: (Item) -> Unit, back: () -> Unit) {
             }
         }
         LaunchedEffect(term) { search() }
+        var showLoading by remember(term) { mutableStateOf(false) }
+        LaunchedEffect(term, model.loading) {
+            showLoading = false
+            if (model.loading && term.isNotBlank()) {
+                delay(450)
+                showLoading = true
+            }
+        }
         Box(Modifier.height(4.dp).fillMaxWidth()) {
-            androidx.compose.animation.AnimatedVisibility(model.loading && term.isNotBlank(),
+            androidx.compose.animation.AnimatedVisibility(showLoading,
                 enter = androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.fadeOut()) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
@@ -214,7 +234,7 @@ fun DetailScreen(api: Jellyfin, id: String, kind: String, revision: Int, play: (
                 var choice by rememberSaveable(id) { mutableStateOf<String?>(null) }
                 val selected = choice ?: seasons.firstOrNull()?.Id
                 fun loadSeasons() = seasonModel.load(id, true) { api.seasons(id) }
-                fun loadEpisodes() = episodeModel.load(selected to revision, true) {
+                fun loadEpisodes(force: Boolean = false) = episodeModel.load(selected to revision, force, retain = episodeModel.value?.firstOrNull()?.SeasonId == selected) {
                     if (selected == null) emptyList() else api.episodes(id, selected)
                 }
                 LaunchedEffect(id) { if (seasonModel.value == null) loadSeasons() }
@@ -233,7 +253,7 @@ fun DetailScreen(api: Jellyfin, id: String, kind: String, revision: Int, play: (
                     }
                     when {
                         seasonModel.error != null -> item { Notice(seasonModel.error.orEmpty(), ::loadSeasons) }
-                        episodeModel.error != null -> item { Notice(episodeModel.error.orEmpty(), ::loadEpisodes) }
+                        episodeModel.error != null -> item { Notice(episodeModel.error.orEmpty()) { loadEpisodes(true) } }
                         seasonModel.value == null || (selected != null && episodeModel.value == null) ->
                             item { EpisodeSkeleton() }
                         episodes.isEmpty() -> item { Notice("No episodes available") }

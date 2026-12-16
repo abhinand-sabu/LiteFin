@@ -9,6 +9,32 @@ import org.junit.Test
 import java.util.concurrent.TimeUnit
 
 class ApiTest {
+    @Test fun nextUpRejectsEarlierSeasonsAndEpisodesEvenWithResumeHidden() = runBlocking {
+        MockWebServer().use { server ->
+            val base = normalize(server.url("/").toString())
+            val api = Jellyfin(base, "d", Session(base, "", "u", "token"))
+            fun ep(series: String, season: Int, episode: Int, date: String = "null") =
+                """{"Id":"$series$season$episode","Type":"Episode","SeriesId":"$series","ParentIndexNumber":$season,
+                    "IndexNumber":$episode,"UserData":{"LastPlayedDate":$date,"PlaybackPositionTicks":123000000}}"""
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val rows = when (request.requestUrl!!.encodedPath) {
+                        "/Users/u/Items/Resume" -> listOf(ep("a", 1, 2), ep("b", 1, 2))
+                        "/Users/u/Items" -> listOf(ep("b", 2, 1, "\"2026-12-15T01:00:00Z\""), ep("a", 2, 4))
+                        "/Shows/NextUp" -> listOf(ep("a", 1, 1), ep("b", 1, 3))
+                        "/Shows/a/Episodes" -> listOf(ep("a", 1, 2), ep("a", 1, 3))
+                        "/Shows/b/Episodes" -> listOf(ep("b", 2, 1), ep("b", 2, 2))
+                        else -> emptyList()
+                    }
+                    return MockResponse().setBody("""{"Items":[${rows.joinToString()}]}""")
+                }
+            }
+            val home = api.home(showResume = false)
+            assertTrue(home.resume.isEmpty())
+            assertEquals(listOf("b22", "a13"), home.next.map { it.Id })
+        }
+    }
+
     @Test fun creditsAndDetailsUseOneRequest() = runBlocking {
         MockWebServer().use { server ->
             val base = normalize(server.url("/").toString())

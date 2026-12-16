@@ -16,6 +16,16 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+@kotlinx.serialization.Serializable
+internal data class EpisodeStart(val id: String, val series: String, val season: Int?, val number: Int?, val time: Long) {
+    fun precedes(candidate: Item): Boolean {
+        if (candidate.Id == id) return false
+        val nextSeason = candidate.ParentIndexNumber
+        if (season != null && nextSeason != null && season != nextSeason) return nextSeason > season
+        return number == null || candidate.IndexNumber == null || candidate.IndexNumber > number
+    }
+}
+
 class HttpError(val status: Int) : IOException()
 
 private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -93,8 +103,17 @@ class Jellyfin(val base: String, private val device: String, private val session
 
     suspend fun home(showResume: Boolean = true, showNext: Boolean = true) = coroutineScope {
         withTimeoutOrNull(1500) { pendingStop?.await() }
-        val resume = async { if (!showResume) emptyList() else items("Users/$uid/Items/Resume?Limit=12&MediaTypes=Video") }
+        val resume = async { when {
+            showResume -> items("Users/$uid/Items/Resume?Limit=12&MediaTypes=Video")
+            showNext -> optionalItems("Users/$uid/Items/Resume?Limit=12&MediaTypes=Video")
+            else -> emptyList()
+        } }
         val next = async { if (!showNext) emptyList() else items("Shows/NextUp?UserId=$uid&Limit=12&EnableResumable=false") }
+        val history = async {
+            if (!showNext) emptyList() else optionalItems(
+                "Users/$uid/Items?Recursive=true&IncludeItemTypes=Episode&SortBy=DatePlayed&SortOrder=Descending&Limit=24&EnableUserData=true"
+            ).filter { it.UserData?.LastPlayedDate != null }
+        }
         val libraries = async { items("Users/$uid/Views") }
         val marks = if (showResume) sync?.movies().orEmpty() else emptyList()
         val active = resume.await().distinctBy { it.Id }
@@ -110,17 +129,30 @@ class Jellyfin(val base: String, private val device: String, private val session
         }
         val resumeList = (recovered + active).take(12)
         val resumeIds = resumeList.mapTo(hashSetOf()) { it.Id }
-        val nextList = next.await().distinctBy { it.Id }.filterNot { it.Id in resumeIds }.toMutableList()
-        // NextUp can omit a whole series when its current episode is resumable.
-        val current = active.firstOrNull { it.Type == "Episode" && it.SeriesId != null }
-        if (showNext && current != null && nextList.none { it.SeriesId == current.SeriesId }) {
-            val following = optionalItems("Shows/${current.SeriesId}/Episodes?UserId=$uid&StartItemId=${current.Id}&Limit=2&EnableUserData=true")
-            if (following.firstOrNull()?.Id == current.Id) {
-                following.getOrNull(1)?.takeIf { it.Id !in resumeIds && it.UserData?.Played != true &&
-                    nextList.none { existing -> existing.Id == it.Id } }?.let { nextList.add(0, it) }
-            }
+        val suggestions = next.await().distinctBy { it.Id }
+        val starts = (active + history.await()).mapNotNull { item ->
+            val series = item.SeriesId ?: return@mapNotNull null
+            val time = item.UserData?.LastPlayedDate?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
+            EpisodeStart(item.Id, series, item.ParentIndexNumber, item.IndexNumber, time ?: 0)
         }
-        Home(resumeList, nextList, libraries.await())
+        val local = if (showNext) sync?.episodes().orEmpty() else emptyList()
+        val latest = (starts + local).sortedByDescending { it.time }.distinctBy { it.series }
+        fun eligible(item: Item) = item.Id !in resumeIds && item.UserData?.Played != true &&
+            latest.find { it.series == item.SeriesId }?.precedes(item) != false
+        val valid = suggestions.filter(::eligible)
+        // Bound extra requests, including when a server omits resumable shows altogether.
+        val relevant = (active.map { it.SeriesId } + suggestions.map { it.SeriesId } + local.firstOrNull()?.series).toSet()
+        val replacements = if (!showNext) emptyList() else latest.filter { start ->
+            start.series in relevant && valid.none { it.SeriesId == start.series }
+        }.take(3).map { start ->
+            async {
+                val rows = optionalItems("Shows/${start.series}/Episodes?UserId=$uid&StartItemId=${start.id}&Limit=6&EnableUserData=true")
+                if (rows.firstOrNull()?.Id != start.id) null else rows.drop(1).firstOrNull {
+                    (it.SeriesId == null || it.SeriesId == start.series) && start.precedes(it) && eligible(it)
+                }
+            }
+        }.awaitAll().filterNotNull()
+        Home(if (showResume) resumeList else emptyList(), (replacements + valid).distinctBy { it.Id }.take(12), libraries.await())
     }
 
     suspend fun library(id: String, start: Int): Page {
