@@ -9,16 +9,20 @@ android {
     compileSdk = 35
     defaultConfig {
         applicationId = "dev.litefin"
+        manifestPlaceholders["appLabel"] = "LiteFin"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
-        versionName = "3.5.0"
+        versionCode = 24
+        versionName = "3.5.1"
         if (providers.gradleProperty("arm64Only").isPresent) ndk.abiFilters.add("arm64-v8a")
     }
     buildTypes {
+        getByName("debug") {
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["appLabel"] = "LiteFin Dev"
+        }
         create("optimized") {
             initWith(getByName("release"))
-            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "app-rules.pro")

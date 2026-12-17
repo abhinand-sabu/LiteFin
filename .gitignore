@@ -10,3 +10,11 @@ build/
 # Local build and test artifacts
 build/
 *.log
+
+# Private signing material
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.key
+.litefin-signing/

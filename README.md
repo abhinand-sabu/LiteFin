@@ -21,11 +21,21 @@ Install Android SDK platform 35, Android SDK Build Tools 36.0.0, and JDK 17 or 2
 ```sh
 ./gradlew assembleDebug
 ./gradlew testDebugUnitTest
-./gradlew assembleOptimized
-adb install -r app/build/outputs/apk/optimized/app-optimized.apk
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The optimized build uses R8, resource shrinking and the local debug signing key so it can update a debug install made on the same machine. Use it for local performance testing. The v3.5.0 GitHub APK is signed with a development key for sideloading. For production distribution, configure and securely retain your own release signing key. Updates must use the same signing key.
+Debug builds install as **LiteFin Dev** (`dev.litefin.debug`) with their own preferences and login. They can coexist with the GitHub release.
+
+### Release signing
+
+From 3.5.1, official APKs use a dedicated release certificate on Android 9 and newer. Android 8.0 and 8.1 continue using the original certificate. Install over your existing official APK to keep local data. If Android rejects the signature, check the source of your previous installation before uninstalling.
+
+| Platform | SHA-256 certificate fingerprint |
+| --- | --- |
+| Android 9+ | `a6aa5a0b7aaa4fd42f380d082735bb481cf80733feb0b2ba925de37e5348aed9` |
+| Android 8.x | `704eb631dbca61f83c7d71a797d020b3cd957048a7384df78863e4ec48e404af` |
+
+The optimized build uses R8 and resource shrinking. Gradle produces an unsigned APK. Maintainers run `scripts/release.sh` with ANDROID_HOME set and Build Tools 36.0.0 installed. It uses a private directory outside the checkout (`LITEFIN_SIGNING_DIR`, default `~/.litefin-signing`) containing the original signing keystore, release keystore, password file and signing lineage. Keep encrypted offline backups of both keys, the password and lineage. Only distribute the verified APK and checksum from `build/`.
 
 The MockWebServer tests run locally with synthetic credentials.
 
@@ -108,7 +118,7 @@ Use HTTPS outside trusted networks. Plain HTTP exposes credentials and playback 
 
 LiteFin uses Media3 with NextLib's FFmpeg extension for devices whose platform decoders cannot handle the source format. Hardware decoding remains preferred for supported formats. Software decoding keeps the original stream but can increase battery and CPU usage. If decoding fails with automatic fallback enabled, LiteFin can request a 720p H.264 transcode. Quality shows the active video resolution and codec. Swipe indicators are temporary percentage readouts.
 
-For a smaller ARM64 build, use `./gradlew assembleOptimized -Parm64Only`. The ABI-specific APK is in app/build/outputs/apk/optimized.
+For a smaller ARM64 build, use `./gradlew assembleOptimized -Parm64Only`. The unsigned APK is in app/build/outputs/apk/optimized.
 
 ## Chromecast
 
