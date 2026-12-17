@@ -6,6 +6,12 @@ import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -66,7 +72,19 @@ fun DownloadsScreen(api: Jellyfin, selected: String?, play: (String) -> Unit, ba
     val catalog = remember(api) { Downloads(context.applicationContext, api.account) }
     val saved by catalog.files.collectAsState(initial = null)
     val files = saved.orEmpty()
+    val groupEpisodes = LocalPreferences.current.groupDownloads
+    val groups = remember(files, selected, groupEpisodes) {
+        files.groupBy { if (groupEpisodes) it.item.SeriesId ?: it.item.Id else it.item.Id }.values.map { group ->
+            group.sortedWith(compareBy({ it.item.ParentIndexNumber }, { it.item.IndexNumber }))
+        }.sortedByDescending { group -> group.any { it.item.Id == selected } }
+    }
+    var expanded by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(selected, files) {
+        if (selected != null) files.find { it.item.Id == selected }?.let { expanded = it.item.SeriesId }
+    }
     var settings by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val paused by catalog.paused.collectAsState(emptyList())
+    val limit by catalog.limit.collectAsState(2)
     val jobs by catalog.jobs.collectAsState(emptyMap())
     val folder by catalog.folder.collectAsState(null)
     var message by remember { mutableStateOf<String?>(null) }
@@ -104,7 +122,7 @@ fun DownloadsScreen(api: Jellyfin, selected: String?, play: (String) -> Unit, ba
         Header("Downloads", back) {
             IconButton({ settings = true }) { Icon(Icons.Default.Settings, "Download settings") }
         }
-        LazyColumn(contentPadding = PaddingValues(16.dp)) {
+        LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), overscrollEffect = null) {
             if (offline != null) item {
                 Panel {
                     Text("Offline", color = accent)
@@ -121,7 +139,7 @@ fun DownloadsScreen(api: Jellyfin, selected: String?, play: (String) -> Unit, ba
             if (!settings && message != null) item {
                 Text(message.orEmpty(), Modifier.padding(vertical = 8.dp), color = muted)
             }
-            if (selected != null && selected !in jobs && files.none { it.item.Id == selected }) item {
+            if (selected != null && selected !in jobs && paused.none { it.id == selected } && files.none { it.item.Id == selected }) item {
                 Panel {
                     Load("download-detail", selected, { api.detail(selected) }) { video ->
                         Text(video.fileTitle(), fontWeight = FontWeight.Bold)
@@ -187,7 +205,19 @@ fun DownloadsScreen(api: Jellyfin, selected: String?, play: (String) -> Unit, ba
                     }
                 }
             }
-            val transfers = jobs.values.filter { job -> files.none { it.item.Id == job.tagValue("item:") } }
+            items(paused.filter { jobs[it.id]?.state?.isFinished != false }, key = { "pause." + it.id }) { file ->
+                Panel {
+                    Text(file.title, fontWeight = FontWeight.SemiBold)
+                    LinearProgressIndicator({ file.bytes.toFloat() / file.total }, Modifier.fillMaxWidth())
+                    Text("Paused · ${Formatter.formatFileSize(context, file.bytes)} of ${Formatter.formatFileSize(context, file.total)}", color = muted)
+                    Row {
+                        TextButton({ catalog.enqueue(file.id, file.title, file.folder, file.mode, file.options) }) { Text("Resume") }
+                        TextButton({ perform { catalog.discard(file) } }) { Text("Discard") }
+                    }
+                }
+            }
+            val transfers = jobs.values.filter { job -> (job.state != WorkInfo.State.FAILED ||
+                paused.none { it.id == job.tagValue("item:") }) && files.none { it.item.Id == job.tagValue("item:") } }
                 .sortedByDescending { it.tagValue("item:") == selected }
             items(transfers, key = { it.id.toString() }) { job ->
                 Panel {
@@ -202,25 +232,61 @@ fun DownloadsScreen(api: Jellyfin, selected: String?, play: (String) -> Unit, ba
                     } else {
                         val percent = job.progress.getInt("percent", -1)
                         val size = Formatter.formatFileSize(context, job.progress.getLong("bytes", 0))
+                        val rate = job.progress.getLong("rate", 0)
+                        val eta = job.progress.getLong("eta", -1)
+                        if (rate > 0) Text(Formatter.formatFileSize(context, rate) + "/s" +
+                            if (eta > 0) "  ·  About ${android.text.format.DateUtils.formatElapsedTime(eta)} left" else "",
+                            color = muted, fontSize = 13.sp)
                         if (percent >= 0) LinearProgressIndicator({ percent / 100f }, Modifier.fillMaxWidth())
                         else LinearProgressIndicator(Modifier.fillMaxWidth())
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(when {
-                                job.state != WorkInfo.State.RUNNING -> "Queued"
+                                job.state != WorkInfo.State.RUNNING || job.progress.getLong("bytes", 0) == 0L -> "Queued"
                                 percent >= 0 -> "$percent%  ·  $size"
                                 else -> size
                             }, Modifier.weight(1f), color = muted)
+                            if (job.progress.getBoolean("resumable", false)) TextButton({ catalog.pause(job) }) { Text("Pause") }
                             TextButton({ catalog.cancel(job) }) { Text("Cancel") }
                         }
                     }
                 }
             }
             item {
-                Text("On this device", fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 12.dp))
+                Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("On this device", Modifier.weight(1f), fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                    if (files.isNotEmpty()) Text(Formatter.formatFileSize(context, files.sumOf { it.bytes }),
+                        fontSize = 14.sp, color = accent)
+                }
                 if (saved != null && files.isEmpty()) Text("Download a movie or episode from its details page.", color = muted)
             }
-            items(files.sortedByDescending { it.item.Id == selected }, key = { it.item.Id }) { file ->
-                DownloadCard(api, file, { play(file.item.Id) }, { confirm = file })
+            groups.forEach { group ->
+                val first = group.first().item
+                val show = first.SeriesId
+                if (show != null && group.size > 1) {
+                    item(key = "series-$show", contentType = "group") {
+                        val tint = accent
+                        val angle = androidx.compose.animation.core.animateFloatAsState(if (expanded == show) 180f else 0f,
+                            androidx.compose.animation.core.tween(170))
+                        Row(Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(RoundedCornerShape(16.dp))
+                            .background(Brush.horizontalGradient(listOf(tint.copy(.13f), MaterialTheme.colorScheme.surfaceContainer)))
+                            .clickable { expanded = if (expanded == show) null else show }.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Artwork(api, Item(Id = show, Type = "Series"), Modifier.width(52.dp).aspectRatio(.68f), 160, badges = false)
+                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                Text(first.SeriesName ?: first.Name, fontWeight = FontWeight.SemiBold)
+                                Text("${group.size} episodes · ${Formatter.formatFileSize(context, group.sumOf { it.bytes })}",
+                                    fontSize = 13.sp, color = muted)
+                            }
+                            Icon(Icons.Default.KeyboardArrowDown, if (expanded == show) "Collapse" else "Episodes",
+                                Modifier.graphicsLayer { rotationZ = angle.value })
+                        }
+                    }
+                }
+                if (group.size == 1 || expanded == show) items(group, key = { it.item.Id }, contentType = { "saved" }) { file ->
+                    Box(Modifier.animateItem()) {
+                        DownloadCard(api, file, { play(file.item.Id) }, { confirm = file })
+                    }
+                }
             }
         }
     }
@@ -244,6 +310,16 @@ fun DownloadsScreen(api: Jellyfin, selected: String?, play: (String) -> Unit, ba
                     }
                     if (scanning) LinearProgressIndicator(Modifier.fillMaxWidth())
                     Text(message ?: "Selecting a folder imports its videos. Files remain after sign-out.", color = muted, fontSize = 12.sp)
+                }
+                Panel {
+                    Text("Original download speed (MB/s)", fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(1, 2, 4, 8).forEach { speed ->
+                            FilterChip(limit == speed, { perform { catalog.setLimit(speed) } }, { Text("$speed") })
+                        }
+                    }
+                    Text("One transfer at a time. Originals slow to 1 MB/s during streaming. Pause is available for resumable originals.", color = muted, fontSize = 13.sp)
+                    if (paused.isNotEmpty()) Text("Paused files · ${Formatter.formatFileSize(context, paused.sumOf { it.bytes })}", color = muted)
                 }
                 if (files.isNotEmpty()) Text(
                     "Saved videos · ${Formatter.formatFileSize(context, files.sumOf { it.bytes })}",

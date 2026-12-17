@@ -134,7 +134,10 @@ internal class OnlineCaptions(
         }
     }
 
-    fun select(track: RemoteSubtitle) = request("Loading subtitles…") { activate(track) }
+    fun select(track: RemoteSubtitle) = request("Loading subtitles…") {
+        activate(track)
+        controls.saveCaption(true, language.code, null, null)
+    }
 
     private suspend fun activate(track: RemoteSubtitle) {
         val bytes = if (direct) provider.fetch(track) else api.subtitleFile(track)

@@ -101,16 +101,16 @@ fun LoginScreen(model: SessionModel) {
 @Composable
 fun Brand() {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Image(painterResource(R.drawable.logo), null, Modifier.size(40.dp))
-        Text("LiteFin", Modifier.padding(start = 10.dp), fontWeight = FontWeight.Bold, fontSize = 23.sp)
+        Image(painterResource(R.drawable.cinema_mark), null, Modifier.size(26.dp))
+        Text("LiteFin", Modifier.padding(start = 8.dp), fontWeight = FontWeight.Bold, fontSize = 21.sp, letterSpacing = (-.5).sp)
     }
 }
 
 @Composable
 fun Header(title: String, back: () -> Unit, action: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().height(58.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(60.dp).padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-        Text(title, Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, Modifier.weight(1f), fontSize = 22.sp, letterSpacing = (-.6).sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         action()
     }
 }
@@ -130,6 +130,12 @@ fun <T : Any> Load(name: String, key: Any, fetch: suspend () -> T, loading: (@Co
     val error = model.error
     val value = model.value
     when {
+        error != null && value != null && name in listOf("home", "recent") -> {
+            Column {
+                Notice(error) { model.load(key, true, retain = true, fetch = fetch) }
+                content(value)
+            }
+        }
         error != null -> Notice(error) { model.load(key, true, fetch = fetch) }
         value == null && loading != null -> loading()
         value == null -> Box(Modifier.fillMaxSize(), Alignment.Center) {
@@ -192,8 +198,9 @@ private fun LibraryThumb(item: Item) {
 fun Artwork(api: Jellyfin, item: Item, modifier: Modifier, width: Int = 320, backdrop: Boolean = false, badges: Boolean = true) {
     val context = LocalContext.current
     val limit = (width * LocalPreferences.current.artwork.scale).toInt()
-    val library = item.Type in listOf("CollectionFolder", "UserView")
-    val primary = remember(api, item, limit, backdrop) { api.image(item, limit, backdrop) }
+    val library = item.Type == "CollectionFolder" || item.Type == "UserView"
+    val route by api.route.collectAsState()
+    val primary = remember(api, route, item, limit, backdrop) { api.image(item, limit, backdrop) }
     if (library) {
         val cover = when ((item.CollectionType ?: item.Name).lowercase()) {
             "movies", "movie" -> R.drawable.library_movies
@@ -216,7 +223,7 @@ fun Artwork(api: Jellyfin, item: Item, modifier: Modifier, width: Int = 320, bac
     }
     Box(modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
         var missing by remember(url) { mutableStateOf(false) }
-        var loading by remember(url) { mutableStateOf(backdrop) }
+        var loading by remember(url) { mutableStateOf(backdrop && width >= 960) }
         AsyncImage(request, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop,
             onSuccess = { loading = false },
             onError = {
@@ -237,9 +244,10 @@ fun Artwork(api: Jellyfin, item: Item, modifier: Modifier, width: Int = 320, bac
 
 @Composable
 fun Tile(api: Jellyfin, item: Item, wide: Boolean, open: (Item) -> Unit) {
-    Column(Modifier.clip(RoundedCornerShape(10.dp)).clickable { open(item) }) {
+    Column(Modifier.clickable { open(item) }) {
         Artwork(api, item, Modifier.fillMaxWidth().aspectRatio(if (wide) 1.77f else 0.67f),
             if (wide) 480 else 320, wide)
+        if (!wide && !LocalPreferences.current.posterLabels) return@Column
         Text(item.SeriesName ?: item.Name, Modifier.padding(top = 6.dp), maxLines = 1,
             overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         val subtitle = if (item.code.isNotBlank()) "${item.code}  ${item.Name}" else item.ProductionYear?.toString()

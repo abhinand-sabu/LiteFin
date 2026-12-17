@@ -56,10 +56,12 @@ internal class ProgressSync(private val context: Context, private val account: S
             // Short sessions can be absent from both Resume and DatePlayed.
             if (item?.Type == "Episode" && item.SeriesId != null && report.PositionTicks >= 100_000_000L) {
                 val old = it[episodes]?.let { raw -> Json.decodeFromString<List<EpisodeStart>>(raw) }.orEmpty()
-                if (stopped || old.firstOrNull()?.id != item.Id || path.isEmpty()) {
-                    val start = EpisodeStart(item.Id, item.SeriesId, item.ParentIndexNumber, item.IndexNumber, value.savedAt)
-                    it[episodes] = Json.encodeToString((listOf(start) + old.filterNot { e -> e.series == start.series }).take(12))
-                }
+                val position = report.PositionTicks / 10000
+                val duration = (item.RunTimeTicks ?: 0L) / 10000
+                val finished = duration > 0 && position >= duration * .90
+                val start = EpisodeStart(item.Id, item.SeriesId, item.ParentIndexNumber, item.IndexNumber,
+                    value.savedAt, if (finished) 0 else position, finished)
+                it[episodes] = Json.encodeToString((listOf(start) + old.filterNot { e -> e.series == start.series }).take(12))
             }
             it[key(report.ItemId)] = Json.encodeToString(value)
             it[bookmark(report.ItemId)] = report.PositionTicks / 10_000

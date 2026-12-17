@@ -197,7 +197,7 @@ internal fun Shortcuts(c: Controls) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            Action(Symbol.Quality, if (c.local) "Offline" else if (c.quality == Quality.Original) "Original" else "${c.quality.height}p") {
+            Action(Symbol.Quality, if (c.local) "Offline" else if (c.adaptive) "Auto" else if (c.quality == Quality.Original) "Original" else "${c.quality.height}p") {
                 c.panel = Panel.Quality
             }
             Action(Symbol.Speed, "${c.speed}×") { c.panel = Panel.Speed }
@@ -232,14 +232,14 @@ internal fun BoxScope.Transport(c: Controls, player: Player, playing: Boolean, c
 }
 
 @Composable
-internal fun Timeline(api: dev.litefin.data.api.Jellyfin, item: Item, uri: String?, current: Long, duration: Long, c: Controls, wide: Boolean, drag: (Boolean) -> Unit, seek: (Long) -> Unit) {
+internal fun Timeline(frames: PreviewFrames, current: Long, buffered: Long, duration: Long, c: Controls, wide: Boolean, drag: (Boolean) -> Unit, seek: (Long) -> Unit) {
     var preview by remember { mutableStateOf<Long?>(null) }
     val position = preview ?: current
     val performSeek by rememberUpdatedState(seek)
     val end = (System.currentTimeMillis() + ((duration-position)/c.speed).toLong()) / 60000
     val clock = remember(end) { SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(end*60000)) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 0.dp)) {
-        preview?.let { ScrubPreview(api, item, uri, it, duration) }
+        preview?.let { ScrubPreview(frames, it, duration) }
         val trackColor = accent
         Canvas(Modifier.fillMaxWidth().height(36.dp).pointerInput(duration) {
             awaitEachGesture {
@@ -272,6 +272,8 @@ internal fun Timeline(api: dev.litefin.data.api.Jellyfin, item: Item, uri: Strin
         }) {
             val x = size.width * (position.toFloat()/duration.coerceAtLeast(1)).coerceIn(0f,1f)
             drawLine(Color.White.copy(alpha = .27f),Offset(0f,center.y),Offset(size.width,center.y),3.dp.toPx(),StrokeCap.Round)
+            val ahead = size.width * (buffered.toFloat() / duration.coerceAtLeast(1)).coerceIn(0f, 1f)
+            drawLine(Color.White.copy(alpha = .84f), Offset(0f, center.y), Offset(ahead, center.y), 3.dp.toPx(), StrokeCap.Round)
             drawLine(trackColor,Offset(0f,center.y),Offset(x,center.y),3.dp.toPx(),StrokeCap.Round)
             drawCircle(Color.White,5.dp.toPx(),Offset(x,center.y))
         }

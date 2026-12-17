@@ -41,9 +41,23 @@ data class Preferences(
     val nextRow: Boolean = true,
     val showProgress: Boolean = true,
     val showWatched: Boolean = true,
-    val librariesFirst: Boolean = false,
+    val librariesFirst: Boolean = true,
+    val heroCount: Int = 3,
+    val heroCompact: Boolean = false,
+    val showLogos: Boolean = true,
+    val showRecent: Boolean = true,
+    val compactRows: Boolean = false,
+    val posterLabels: Boolean = true,
+    val searchSuggestions: Boolean = true,
+    val groupDownloads: Boolean = true,
+    val localFrames: Boolean = true,
+    val reduceMotion: Boolean = false,
+    val pausedBuffer: Int = 150,
+    val gestureInset: Int = 44,
+    val holdFeedback: Boolean = true,
     val artwork: ArtworkSize = ArtworkSize.Standard,
     val quality: Quality = Quality.Original,
+    val adaptive: Boolean = quality == Quality.Original,
     val convertHevc: Boolean = false,
     val thermalLimit: Boolean = true,
     val autoFallback: Boolean = true,
@@ -71,6 +85,13 @@ data class Preferences(
     val audio: Language = Language.Default,
     val volume: Int = 100,
     val subtitle: Language = Language.Default,
+    val timingItem: String? = null,
+    val audioDelayMs: Int = 0,
+    val textDelayMs: Int = 0,
+    val captionItem: String? = null,
+    val captionTrack: Int? = null,
+    val captionFormat: String? = null,
+    val captionLanguage: String? = null,
     val captions: Captions = Captions.Auto,
     val size: Float = 1f,
     val yellow: Boolean = false,
@@ -87,7 +108,8 @@ internal fun readPreferences(raw: String?, browsing: String?, playback: String?)
         playback = Orientation.entries.find { it.name == playback } ?: Orientation.Landscape
     )
     val p = raw?.let { runCatching { codec.decodeFromString<Preferences>(it) }.getOrNull() } ?: legacy
-    return p.copy(swipeRange = p.swipeRange.coerceIn(30,100), columns = p.columns.coerceIn(2, 6), volume = p.volume.coerceIn(0,100),
+    return p.copy(heroCount = p.heroCount.coerceIn(0, 3), gestureInset = p.gestureInset.coerceIn(24, 80),
+        pausedBuffer = p.pausedBuffer.coerceIn(55, 180), swipeRange = p.swipeRange.coerceIn(30,100), columns = p.columns.coerceIn(2, 6), volume = p.volume.coerceIn(0,100),
         step = p.step.coerceIn(5,60), timeout = p.timeout.coerceIn(2,15),
         speed = p.speed.coerceIn(.5f,2f), holdSpeed = p.holdSpeed.coerceIn(1.25f,2f), size = p.size.coerceIn(.5f,2f), bottom = p.bottom.coerceIn(0,45))
 }
@@ -108,4 +130,12 @@ val Preferences.searchLanguage: Language get() = when {
     onlineLanguage != Language.Default -> onlineLanguage
     subtitle != Language.Default -> subtitle
     else -> Language.English
+}
+
+internal fun Preferences.withCaptions(item: String, enabled: Boolean, language: String?,
+                                     index: Int? = null, formatId: String? = null): Preferences {
+    val known = Language.entries.firstOrNull { it.matches(language) }
+    return copy(captions = if (enabled) Captions.On else Captions.Off,
+        subtitle = known ?: subtitle, captionLanguage = language, captionItem = item,
+        captionTrack = index, captionFormat = formatId)
 }

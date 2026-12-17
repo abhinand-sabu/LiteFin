@@ -1,6 +1,9 @@
 package dev.litefin.ui.player
 
 import android.view.Window
+import android.media.AudioManager
+import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import androidx.compose.foundation.gestures.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -20,6 +23,7 @@ internal fun Modifier.playerGestures(
     c: Controls, player: Player, window: Window, hide: () -> Unit, toggle: () -> Unit, skip: (Long) -> Unit
 ): Modifier {
     val view = androidx.compose.ui.platform.LocalView.current
+    val audio = remember(view) { requireNotNull(view.context.getSystemService(AudioManager::class.java)) }
     val currentToggle by rememberUpdatedState(toggle)
     val currentSkip by rememberUpdatedState(skip)
     LaunchedEffect(c.adjusting, c.indicator) {
@@ -34,19 +38,22 @@ internal fun Modifier.playerGestures(
             var lastLeft = false
             awaitEachGesture {
                 val down = awaitFirstDown()
+                if (down.position.y < c.prefs.gestureInset.dp.toPx()) return@awaitEachGesture
                 val left = down.position.x < size.width / 2
                 val brightness = left != c.prefs.swapSides
                 var moved = false
                 var previousY = down.position.y
                 // Accumulate sub-percent movement without dispatching every touch sample to Android.
                 var rawLevel = if (brightness) c.brightness else c.volume
+                var maximum = 1
+                var step = 0
                 var lastWrite = -32L
                 val hold = if (c.prefs.holdToSpeed && player.isPlaying) launch {
                     delay(minOf(300L, viewConfiguration.longPressTimeoutMillis))
                     if (player.isPlaying && c.panel == null) {
                         tap?.cancel()
                         hide()
-                        view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS,
+                        if (c.prefs.holdFeedback) view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS,
                             android.view.HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING)
                         c.speeding = true
                         player.setPlaybackParameters(PlaybackParameters(c.prefs.holdSpeed, 1f))
@@ -68,6 +75,13 @@ internal fun Modifier.playerGestures(
                             moved = true
                             if (!c.prefs.sliders || abs(delta.x) >= abs(delta.y)) break
                             tap?.cancel()
+                            if (!brightness) {
+                                if (audio.isVolumeFixed) break
+                                maximum = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                step = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                rawLevel = step.toFloat() / maximum
+                                c.volume = rawLevel
+                            }
                             c.adjusting = true
                             c.indicator = if (brightness) LevelKind.Brightness else LevelKind.Volume
                         }
@@ -80,9 +94,13 @@ internal fun Modifier.playerGestures(
                                 if (brightness && c.brightness != level) {
                                     c.brightness = level
                                     window.attributes = window.attributes.apply { screenBrightness = level }
-                                } else if (!brightness && c.volume != level) {
-                                    c.volume = level
-                                    player.volume = level
+                                } else if (!brightness && (rawLevel * maximum).roundToInt() != step) {
+                                    val target = (rawLevel * maximum).roundToInt()
+                                    try {
+                                        audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                                    } catch (_: SecurityException) { break }
+                                    step = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                    c.volume = step.toFloat() / maximum
                                 }
                                 lastWrite = change.uptimeMillis
                             }

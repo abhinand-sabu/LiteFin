@@ -22,3 +22,12 @@ internal fun softwareDecoder(name: String?) = name?.lowercase()?.let {
 
 internal fun needsCooling(quality: Quality, height: Int, decoder: String?) =
     quality == Quality.FullHD || (quality == Quality.Original && (height > 720 || softwareDecoder(decoder)))
+
+// Leave headroom for AAC and HLS overhead when leaving a low-bitrate original.
+internal fun lowerQuality(current: Quality, sourceRate: Int?, height: Int?): Quality? {
+    if (current != Quality.Original) return Quality.entries.getOrNull(current.ordinal + 1)
+    val ceiling = sourceRate?.takeIf { it > 0 }?.let { it * .8 } ?: 4_000_000.0
+    return Quality.entries.drop(1).firstOrNull {
+        it.bitrate <= ceiling && it.height <= (height?.takeIf { h -> h > 0 } ?: 1080)
+    }
+}

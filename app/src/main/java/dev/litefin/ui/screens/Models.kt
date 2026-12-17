@@ -10,6 +10,11 @@ import kotlinx.coroutines.*
 private fun Exception.messageForUser() = when {
     this is java.security.GeneralSecurityException -> "Saved credentials unavailable. Please sign in again."
     this is HttpError && status == 401 -> "Sign-in failed or session expired. Check your credentials."
+    this is HttpError && status == 403 -> "Your account doesn’t have access to this item."
+    this is HttpError && status == 404 -> "Item unavailable. Refresh your library and try again."
+    this is java.net.SocketTimeoutException -> "Jellyfin took too long to respond. Check Wi-Fi or Tailscale and retry."
+    this is java.net.UnknownHostException -> "Server name unavailable. Check DNS or your VPN."
+    this is java.net.ConnectException -> "Can’t reach Jellyfin. Check your network and server port."
     this is HttpError -> "Server returned HTTP $status."
     this is IllegalArgumentException && this !is kotlinx.serialization.SerializationException ->
         "Enter a full http:// or https:// server address."
@@ -79,8 +84,24 @@ class SessionModel(app: Application) : AndroidViewModel(app) {
         val server = connect(primary, fallback, device)
         val session = server.login(primary, fallback, name.trim(), password)
         store.save(session)
-        saved = session
-        useServer(Jellyfin(server.base, device, session))
+        val stored = requireNotNull(store.read())
+        saved = stored
+        useServer(Jellyfin(server.base, device, stored, server.connectedId))
+    }
+
+    var networkRevision by mutableIntStateOf(0)
+        private set
+
+    suspend fun networkChanged() {
+        val current = api ?: return
+        val session = saved ?: return
+        if (offline) {
+            val live = try { connect(session.primary, session.fallback, store.deviceId(), session) }
+                catch (_: java.io.IOException) { return }
+            if (api !== current || saved != session) return
+            useServer(live)
+        } else if (!current.reconnect() || api !== current) return
+        networkRevision++
     }
 
     fun logout() = runTask {
@@ -104,6 +125,7 @@ class ContentModel<T> : ViewModel() {
         private set
     private var job: Job? = null
     private var lastKey: Any? = null
+    fun matches(key: Any) = lastKey == key
 
     fun load(key: Any, force: Boolean = false, retain: Boolean = false, fetch: suspend () -> T) {
         if (!force && lastKey == key) return

@@ -30,19 +30,21 @@ internal fun Item.textTracks() = streams.filter { it.Type == "Subtitle" &&
     (it.IsTextSubtitleStream == true || it.Codec in listOf("srt","subrip","ass","ssa","webvtt","mov_text")) }
 
 internal class Controls(val prefs: Preferences, item: Item, val local: Boolean = false, val saved: List<dev.litefin.data.download.SavedText> = emptyList()) {
+    var saveCaption: (Boolean, String?, Int?, String?) -> Unit = { _, _, _, _ -> }
     var message by mutableStateOf<String?>(null)
     var decoderName by mutableStateOf<String?>(null)
     var brightness by mutableFloatStateOf(.25f)
     var sleep by mutableIntStateOf(0)
-    var sync by mutableIntStateOf(0)
+    var sync by mutableIntStateOf(if (prefs.timingItem == item.Id) prefs.audioDelayMs else 0)
     var boost by mutableIntStateOf(0)
     var adjusting by mutableStateOf(false)
     var indicator by mutableStateOf<LevelKind?>(null)
     lateinit var online: OnlineCaptions
     var panel by mutableStateOf<Panel?>(null)
+    var adaptive by mutableStateOf(!local && prefs.adaptive)
     var quality by mutableStateOf(prefs.startingQuality(item))
     var audio by mutableStateOf(item.streams.find { it.Type == "Audio" && prefs.audio.matches(it.Language) }?.Index)
-    var volume by mutableFloatStateOf(prefs.volume / 100f)
+    var volume by mutableFloatStateOf(1f)
     var castOpen by mutableStateOf(false)
     var remaining by mutableStateOf(false)
     var speeding by mutableStateOf(false)
@@ -50,11 +52,16 @@ internal class Controls(val prefs: Preferences, item: Item, val local: Boolean =
     var zoom by mutableStateOf(prefs.zoom)
     var text by mutableStateOf(if (prefs.captions == Captions.On) {
         val tracks = if (local) saved.map { it.track } else item.textTracks()
-        tracks.find { prefs.subtitle.matches(it.Language) } ?: tracks.firstOrNull()
+        when {
+            prefs.captionItem == item.Id && prefs.captionFormat != null && !local -> null
+            else -> tracks.find { prefs.captionItem == item.Id && it.Index == prefs.captionTrack }
+                ?: tracks.find { prefs.subtitle.matches(it.Language) || (it.Language != null && it.Language == prefs.captionLanguage) }
+                ?: tracks.firstOrNull()
+        }
     } else null)
     var textError by mutableStateOf(false)
     var loading by mutableStateOf(false)
-    var offset by mutableIntStateOf(0)
+    var offset by mutableIntStateOf(if (prefs.timingItem == item.Id) prefs.textDelayMs else 0)
     var size by mutableFloatStateOf(prefs.size)
     var bottom by mutableFloatStateOf(prefs.bottom / 100f)
     var yellow by mutableStateOf(prefs.yellow)
@@ -72,7 +79,7 @@ internal class Controls(val prefs: Preferences, item: Item, val local: Boolean =
 }
 
 @Composable
-internal fun ServerCaptions(api: Jellyfin, item: Item, player: Player, controls: Controls, padding: Float) {
+internal fun ServerCaptions(api: Jellyfin, item: Item, player: Player, controls: Controls, padding: Float, lift: Int) {
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val stream = controls.text
     var subtitle by remember(stream) { mutableStateOf<Subtitle?>(null) }
@@ -94,7 +101,7 @@ internal fun ServerCaptions(api: Jellyfin, item: Item, player: Player, controls:
     val data = controls.online.data ?: subtitle ?: return
     val context = androidx.compose.ui.platform.LocalContext.current
     val view = remember { SubtitleView(context) }
-    AndroidView({ view }, Modifier.fillMaxSize(), update = { controls.style(it, padding) })
+    AndroidView({ view }, Modifier.fillMaxSize().offset { IntOffset(0, -lift) }, update = { controls.style(it, padding) })
     // Sleep until the next cue, rescheduling on seeks, pause and speed changes.
     var revision by remember { mutableIntStateOf(0) }
     DisposableEffect(player) {
@@ -142,6 +149,8 @@ private fun NativeTracks(player: Player, tracks: Tracks, type: Int, controls: Co
     fun select(track: TrackSelectionOverride?) {
         if (text) {
             controls.online.useLocal()
+            val selected = track?.let { it.mediaTrackGroup.getFormat(it.trackIndices.first()) }
+            controls.saveCaption(track != null, selected?.language, null, selected?.id ?: if (track != null) "" else null)
             controls.text = null
             controls.textError = false
         }
@@ -222,6 +231,7 @@ internal fun MenuContent(c: Controls, player: Player, tracks: Tracks, item: Item
                         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
                         c.text = s
+                        c.saveCaption(true, s.Language, s.Index, null)
                     }
                 }
                 if (c.text != null && (c.loading || c.textError))
@@ -289,10 +299,17 @@ internal fun MenuContent(c: Controls, player: Player, tracks: Tracks, item: Item
                 }
                 if (c.local) Section("Offline file")
                 else {
-                    Choice("Original · Direct play", c.quality == Quality.Original) { switch(Quality.Original,c.audio) }
+                    Choice("Auto · Adapt to buffering", c.adaptive) {
+                        c.adaptive = true
+                        c.panel = null
+                    }
+                    Choice("Original · Direct play", !c.adaptive && c.quality == Quality.Original) {
+                        c.adaptive = false
+                        switch(Quality.Original,c.audio)
+                    }
                     Section("Jellyfin transcoding")
                     Quality.entries.drop(1).forEach { q ->
-                        Choice("${q.height}p   ·   ${q.title}", c.quality == q) { switch(q,c.audio) }
+                        Choice("${q.height}p   ·   ${q.title}", !c.adaptive && c.quality == q) { c.adaptive = false; switch(q,c.audio) }
                     }
                 }
             }

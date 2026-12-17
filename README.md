@@ -6,17 +6,13 @@
 
 ## Screenshots
 
-Screenshots captured on an Android emulator using synthetic media and subtitles.
+LiteFin 3.5.0 on an Android emulator with sample media, simulated viewing progress and the Lagoon accent.
 
-| Player | Online subtitles |
-| --- | --- |
-| ![Player](docs/screenshots/player.png) | ![Online subtitles](docs/screenshots/online-subtitles.png) |
+| Cinema Home | Series details | Settings | Home customization |
+| --- | --- | --- | --- |
+| ![Cinema Home](docs/screenshots/home.png) | ![Series details](docs/screenshots/series.png) | ![Settings](docs/screenshots/settings.png) | ![Home and libraries](docs/screenshots/customize.png) |
 
-| Controls and gestures | Subtitle settings |
-| --- | --- |
-| ![Controls and gestures](docs/screenshots/controls.png) | ![Subtitle settings](docs/screenshots/subtitle-settings.png) |
-
-Native Android Jellyfin client for Android 8 and newer. The UI uses Kotlin, Compose Material 3 and Navigation Compose. ExoPlayer handles direct playback with embedded track selection.
+![Playback controls and subtitles](docs/screenshots/playback.png)
 
 ## Build
 
@@ -29,7 +25,7 @@ Install Android SDK platform 35, Android SDK Build Tools 36.0.0, and JDK 17 or 2
 adb install -r app/build/outputs/apk/optimized/app-optimized.apk
 ```
 
-The optimized build uses R8, resource shrinking and the local debug signing key so it can update a debug install made on the same machine. Use it for local performance testing. The v1 GitHub APK is signed with a development key for sideloading. For production distribution, configure and securely retain your own release signing key. Updates must use the same signing key.
+The optimized build uses R8, resource shrinking and the local debug signing key so it can update a debug install made on the same machine. Use it for local performance testing. The v3.5.0 GitHub APK is signed with a development key for sideloading. For production distribution, configure and securely retain your own release signing key. Updates must use the same signing key.
 
 The MockWebServer tests run locally with synthetic credentials.
 
@@ -43,7 +39,11 @@ Tap an episode to play it or open a movie and press Play or Resume. Tap the vide
 
 ## Home
 
-Continue Watching shows resumable videos. LiteFin keeps up to 12 account-specific movie bookmarks for early exits that Jellyfin omits. Bookmarks start at 10 seconds and clear at 90% of the runtime. A newer server play date takes priority. Empty rows hide automatically. Next Up stays separate. When Jellyfin omits the series you are watching, LiteFin checks for the episode after your current one.
+In 3.5, swipe the Cinema banner for your three most recent unfinished videos. Resume starts the selected video and Details opens the movie or its show and season. Additional unfinished videos appear under Continue Watching. With no resumable videos, the banner features recent additions. Each video appears once. Next Up can show a different episode of a featured show.
+
+Home, Movies and Shows use the libraries returned by your server. Each tab retains its scroll position. Pull down on Home to refresh. Settings → Home & libraries lets you adjust the featured count, use a compact banner, pin the tabs, change row density or return to classic rows by turning featured titles off. Settings → Appearance controls title artwork and reduced motion.
+
+Continue Watching shows resumable videos. LiteFin keeps up to 12 movie bookmarks and the latest episode position for up to 12 shows per account for early exits that Jellyfin omits. Bookmarks start at 10 seconds and clear at 90% of the runtime. A newer server play date takes priority. Empty rows hide automatically. Next Up stays separate. When Jellyfin omits the series you are watching, LiteFin checks for the episode after your current one.
 
 ## Settings
 
@@ -51,7 +51,7 @@ The gear on Home opens nine searchable settings pages. Preferences save on chang
 
 - Server & account shows active, primary and fallback addresses. Log out to change the server.
 - Appearance controls OLED black, charcoal, accent color and browsing orientation.
-- Home & libraries controls row visibility, order, progress badges and poster columns.
+- Home & libraries controls row visibility, density, progress badges and poster columns.
 - Playback controls quality, HEVC conversion, decoder fallback, auto-advance, resume, zoom, orientation and speed.
 - Controls & gestures controls swipe sensitivity, side assignment, skip buttons, double-tap, skip interval, control fade, finish time and timeout.
 - Online subtitles controls automatic retrieval, provider search language, exact matching and machine translation preferences.
@@ -66,11 +66,15 @@ For phones that struggle with HEVC, choose Original and enable Convert HEVC befo
 
 Android Back closes the active player menu first, then returns from playback to Home. Drag the timeline for thumbnail previews. LiteFin uses Jellyfin trickplay sheets when available and tries bounded keyframe reads otherwise. If the format cannot supply a frame, the target time still appears. Picture-in-picture controls include ten-second skips on supported devices.
 
+While the player is open, Android media controls and headset buttons can pause, play and seek. Next and previous select adjacent episodes when available and otherwise skip ten seconds. Leaving the player releases the session. Cast uses its own controls. Open Server & account in Settings to check the address and last probe time. The LAN or Tailscale label identifies the endpoint by address, so custom DNS names and subnet routing may not reflect the underlying network.
+
+For reliable previews on HEVC and other hard-to-decode files, enable Trickplay image extraction in each Jellyfin library and run **Dashboard → Scheduled Tasks → Generate Trickplay Images**. Each title needs to finish processing before its images are available. LiteFin caches two thumbnail sheets during playback and checks for newly generated images on later drags. Offline videos use the device decoder.
+
 Use the episode list in fullscreen to see thumbnails, season progress and watched checkmarks. Filter by Watched or Unwatched to narrow the list without changing watch history.
 
 Hold an empty area of the playing video for 2× speed. Release to restore your selected speed. Change the hold speed or disable the gesture under Settings → Controls & gestures.
 
-Tap an empty part of the video to show or hide controls, even while paused. Swipe vertically on the left for app brightness or on the right for player volume. The temporary indicator disappears after release. Brightness returns to its prior value when playback closes. Use the bottom shortcuts for quality, speed, fit and the sleep timer.
+Tap an empty part of the video to show or hide controls, even while paused. Swipe vertically on the left for app brightness or on the right for Android media volume. The top 44 dp is reserved for the notification shade. The temporary indicator disappears after release. Brightness returns to its prior value when playback closes. Use the bottom shortcuts for quality, speed, fit and the sleep timer.
 
 ## Online subtitles
 
@@ -94,7 +98,7 @@ Use CC → Download subtitles to pick a different result or language. A working 
 
 ## Limitations
 
-Original uses direct play. Quality limits use Jellyfin HLS transcoding and require server permission and a working encoder. If a file cannot direct play, choose a lower quality. The right-side swipe adjusts player volume separately from Android system volume.
+Original uses direct play. Quality limits use Jellyfin HLS transcoding and require server permission and a working encoder. If a file cannot direct play, choose a lower quality. While streaming, LiteFin targets up to 55 seconds ahead in playback and 150 seconds by default when paused (adjustable in Playback), subject to the 48 MiB buffer target and segment size.
 
 Use Subtitles to select an embedded track or a Jellyfin text track. Jellyfin tracks use WebVTT and support selectable delay offsets. Positive delay moves subtitles later. Text size, bottom padding, color and background are adjustable. Bitmap subtitles and some formats depend on decoder support.
 
@@ -114,7 +118,7 @@ The Google Default Media Receiver plays an H.264/AAC HLS stream. Original qualit
 
 ## Offline downloads
 
-Open the gear in Downloads to manage storage. Choosing a folder or tapping Rescan imports supported videos directly inside that folder. Unmatched files play locally without reporting watch history to Jellyfin. Download thumbnails come from local video frames. Hold for fast playback gives one haptic pulse when enabled by Android. Audio and subtitle timing controls support 10 ms adjustments.
+Open the gear in Downloads to manage storage. Choosing a folder or tapping Rescan imports supported videos directly inside that folder. Unmatched files play locally without reporting watch history to Jellyfin. Multiple downloaded episodes of a show are grouped under one expandable entry. Settings → Artwork & storage controls grouping and thumbnail extraction from local video frames. Hold for fast playback gives one haptic pulse when enabled by Android. Audio and subtitle timing controls support 10 ms adjustments.
 
 
 Open a movie or a season and tap Download beside a title. Choose a writable folder with Android’s folder picker. For a removable SD card, select the card in the picker’s navigation menu and choose or create a subfolder. Android may restrict storage roots and the Downloads root. Use the arrow on Home or Settings → Artwork & storage to manage downloads and change the folder for future files.
@@ -123,7 +127,7 @@ Open a movie or a season and tap Download beside a title. Choose a writable fold
 - **1080p**, **720p** and **480p** request server conversion with that resolution limit. Conversion requires download and video transcoding permissions and can use more storage than the original. Failed conversions do not silently download the original.
 - **Original** keeps embedded audio and subtitles. Formats such as HEVC Main 10 may need software decoding and use more battery offline. Select text subtitles and online languages before downloading to keep separate copies in app storage. Failed subtitle requests leave the video available. Remove an existing download and download again to change its format.
 - In the season list, tap a saved episode’s checkmark to open its entry in Downloads. The offline player lists saved episodes in the same season and can autoplay the next consecutive episode.
-- WorkManager runs transfers with a foreground notification. Cancel an active transfer or retry a failed one in Downloads. Interrupted transfers restart from the beginning. Storage providers need to support persistent read and write access. Use local storage for reliable offline access.
+- WorkManager runs transfers with a foreground notification. Cancel an active transfer or retry a failed one in Downloads. Transfers run one at a time. Set an original-file limit of 1, 2, 4 or 8 MB/s in Download settings. The limit drops to 1 MB/s during streaming. Pause is offered for originals with byte ranges and a file validator. Resume requires append support from the storage provider. Changed files or servers ignoring range requests restart from the beginning. Conversions and unexpected interruptions restart from the beginning. Storage providers need to support persistent read and write access. Use local storage for reliable offline access.
 - Saved files are ordinary, unencrypted videos in the chosen folder. They remain after logout or uninstall. Delete file removes the local copy. Remove from list only forgets the entry. Keep the card mounted while playing.
 - With a saved login and an unreachable server, LiteFin opens Downloads automatically.
 

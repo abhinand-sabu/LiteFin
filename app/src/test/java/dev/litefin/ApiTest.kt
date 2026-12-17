@@ -9,6 +9,43 @@ import org.junit.Test
 import java.util.concurrent.TimeUnit
 
 class ApiTest {
+    @Test fun portTypoDoesNotChangeHostnamesOrBasePaths() {
+        assertEquals("http://192.168.1.7:8096/jf", normalize("http://192.168.1.7.8096/jf/"))
+        assertEquals("https://media.example.org:8920", normalize("https://media.example.org:8920"))
+        assertEquals("http://[::1]:8096", normalize("http://[::1]:8096"))
+        assertThrows(IllegalArgumentException::class.java) { normalize("http://192.168.300.1.8096") }
+        assertThrows(IllegalArgumentException::class.java) { normalize("http://192.168.1.7.123456") }
+    }
+
+    @Test fun correctedLanWinsAndFallbackOnlyReturnsToSameServer() = runBlocking {
+        MockWebServer().use { lan ->
+            MockWebServer().use { vpn ->
+                val primary = normalize("http://127.0.0.1.${lan.port}")
+                val secondary = normalize(vpn.url("/").toString())
+                val session = Session(primary, secondary, "u", "secret")
+                fun ok(id: String) = MockResponse().setBody("""{"Id":"$id"}""")
+                lan.enqueue(ok("same"))
+                assertEquals(primary, connect(primary, secondary, "d", session).base)
+                assertEquals(0, vpn.requestCount)
+                lan.enqueue(MockResponse().setResponseCode(503))
+                vpn.enqueue(ok("same"))
+                val api = connect(primary, secondary, "d", session)
+                assertEquals(secondary, api.base)
+                lan.enqueue(ok("other"))
+                vpn.enqueue(MockResponse().setResponseCode(503))
+                assertFalse(api.reconnect())
+                assertEquals(secondary, api.base)
+                lan.enqueue(ok("same"))
+                assertTrue(api.reconnect())
+                assertEquals(primary, api.base)
+                lan.enqueue(MockResponse().setResponseCode(503))
+                vpn.enqueue(ok("same"))
+                assertTrue(api.reconnect())
+                assertEquals(secondary, api.route.value)
+            }
+        }
+    }
+
     @Test fun nextUpRejectsEarlierSeasonsAndEpisodesEvenWithResumeHidden() = runBlocking {
         MockWebServer().use { server ->
             val base = normalize(server.url("/").toString())

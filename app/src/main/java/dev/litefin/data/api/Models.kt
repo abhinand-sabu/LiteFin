@@ -50,6 +50,10 @@ data class Item(
     val SeasonId: String? = null,
     val ParentIndexNumber: Int? = null,
     val IndexNumber: Int? = null,
+    val ParentLogoItemId: String? = null,
+    val ParentLogoImageTag: String? = null,
+    val ParentBackdropItemId: String? = null,
+    val ParentBackdropImageTags: List<String>? = null,
     val BackdropImageTags: List<String>? = null,
     val ImageTags: Map<String,String>? = null,
     val Trickplay: Map<String, Map<String, PreviewGrid>>? = null

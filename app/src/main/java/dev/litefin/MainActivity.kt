@@ -1,6 +1,14 @@
 package dev.litefin
 
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.Network
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import android.app.Activity
 import android.content.res.Configuration
 import androidx.core.view.WindowInsetsCompat
@@ -114,6 +122,27 @@ private fun App(session: SessionModel) {
         LoginScreen(session)
         return
     }
+    // Listen only while foregrounded. VPN transitions can emit several events in a burst.
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(api, owner) {
+        val manager = activity.getSystemService(ConnectivityManager::class.java)
+        var previous = manager.activeNetwork
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            callbackFlow {
+                val callback = object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) { trySend(network) }
+                }
+                manager.registerDefaultNetworkCallback(callback)
+                awaitClose { manager.unregisterNetworkCallback(callback) }
+            }.collectLatest { network ->
+                if (network != previous) {
+                    delay(600)
+                    session.networkChanged()
+                    previous = network
+                }
+            }
+        }
+    }
     key(api) {
         var revision by remember { mutableIntStateOf(0) }
         val play: (String) -> Unit = { nav.navigate("play/$it") }
@@ -137,33 +166,37 @@ private fun App(session: SessionModel) {
         // Keep the underlying screen painted until the page above it is opaque.
         // Player navigation owns the orientation switch and must not overlap another screen.
         fun browsing(from: String?, to: String?) =
-            from != null && to != null && listOf(from, to).none {
+            !session.preferences.reduceMotion && from != null && to != null && listOf(from, to).none {
                 it.startsWith("play/") || it.startsWith("offline/")
             }
         NavHost(nav, "home", Modifier.fillMaxSize(),
             enterTransition = {
                 if (browsing(initialState.destination.route, targetState.destination.route))
-                    fadeIn(tween(220)) + slideInHorizontally(tween(265)) { it / 10 }
+                    fadeIn(tween(175)) + slideInHorizontally(tween(230)) { it / 14 }
                 else EnterTransition.None
             },
             exitTransition = {
                 if (browsing(initialState.destination.route, targetState.destination.route))
-                    slideOutHorizontally(tween(265)) { -it / 18 }
+                    slideOutHorizontally(tween(230)) { -it / 32 }
                 else ExitTransition.None
             },
             popEnterTransition = {
                 if (browsing(initialState.destination.route, targetState.destination.route))
-                    slideInHorizontally(tween(235)) { -it / 18 }
+                    slideInHorizontally(tween(210)) { -it / 32 }
                 else EnterTransition.None
             },
             popExitTransition = {
                 if (browsing(initialState.destination.route, targetState.destination.route))
-                    fadeOut(tween(205)) + slideOutHorizontally(tween(235)) { it / 10 }
+                    fadeOut(tween(180)) + slideOutHorizontally(tween(210)) { it / 14 }
                 else ExitTransition.None
             }) {
             composable("home") {
                 if (session.offline) DownloadsScreen(api, null, local, { activity.finish() }, session)
-                else HomeScreen(api, revision, open, { nav.navigate("library/$it") },
+                else HomeScreen(api, revision + session.networkRevision, open, play, { item ->
+                    val series = item.SeriesId
+                    if (series != null) nav.navigate("detail/$series/Series?season=${item.SeasonId.orEmpty()}&episode=${item.Id}")
+                    else nav.navigate("detail/${item.Id}/${item.Type}")
+                },
                     { nav.navigate("search") }, { nav.navigate("settings") }, { nav.navigate("downloads") })
             }
             composable("downloads") { DownloadsScreen(api, null, local, back) }
@@ -180,9 +213,12 @@ private fun App(session: SessionModel) {
             }
             composable("search") { SearchScreen(api, open, back) }
             composable("library/{id}") { LibraryScreen(api, it.arguments!!.getString("id")!!, open, back) }
-            composable("detail/{id}/{kind}") { entry ->
+            composable("detail/{id}/{kind}?season={season}&episode={episode}", arguments = listOf(
+                androidx.navigation.navArgument("episode") { type = androidx.navigation.NavType.StringType; nullable = true; defaultValue = null },
+                androidx.navigation.navArgument("season") { type = androidx.navigation.NavType.StringType; nullable = true; defaultValue = null }
+            )) { entry ->
                 val args = requireNotNull(entry.arguments)
-                DetailScreen(api, args.getString("id")!!, args.getString("kind")!!, revision, play, back,
+                DetailScreen(api, args.getString("id")!!, args.getString("kind")!!, args.getString("season"), args.getString("episode"), revision, play, back,
                     { item -> nav.navigate("detail/${item.Id}/${item.Type}") }) { nav.navigate("save/$it") }
             }
             composable("play/{id}") {

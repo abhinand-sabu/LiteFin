@@ -1,6 +1,8 @@
 package dev.litefin.data.prefs
 
 import android.content.Context
+import dev.litefin.data.api.normalize
+import dev.litefin.data.api.repairPort
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.first
@@ -11,7 +13,18 @@ import kotlinx.serialization.json.Json
 
 internal val Context.store by preferencesDataStore("session")
 
-data class Session(val primary: String, val fallback: String, val user: String, val token: String)
+data class Session(val primary: String, val fallback: String, val user: String, val token: String,
+                   internal val storageAlias: String? = null)
+
+internal fun Session.repairAddresses(): Session {
+    fun fix(value: String): String {
+        if (repairPort(value) == value) return value
+        return runCatching { normalize(value) }.getOrDefault(value)
+    }
+    val corrected = fix(primary)
+    return copy(primary = corrected, fallback = fix(fallback),
+        storageAlias = if (corrected != primary) account else storageAlias)
+}
 
 class SessionStore(private val context: Context) {
     private val browseKey = stringPreferencesKey("browsingOrientation")
@@ -40,19 +53,27 @@ class SessionStore(private val context: Context) {
     private val encryptedKey = stringPreferencesKey("token.aead.v1")
 
     suspend fun read(): Session? = withContext(Dispatchers.IO) {
-        // Upgrade old installs in one transaction. Never fall back to writing plaintext.
-        val p = context.store.edit { data ->
-            val old = data.remove(token)
-            if (old != null && data[encryptedKey] == null) {
-                val session = Session(data[primary] ?: return@edit, data[fallback].orEmpty(),
-                    data[user] ?: return@edit, old)
-                data[encryptedKey] = TokenCipher().seal(session)
+        // Authenticate the original addresses before changing the token binding.
+        // A single edit also protects against a concurrent worker or sign-out.
+        var result: Session? = null
+        context.store.edit { data ->
+            val original = Session(data[primary] ?: return@edit, data[fallback].orEmpty(),
+                data[user] ?: return@edit, "")
+            val cipher = TokenCipher()
+            val encoded = data[encryptedKey]
+            val secret = if (encoded != null) cipher.open(original, encoded) else data[token] ?: return@edit
+            val repaired = original.copy(token = secret).repairAddresses()
+            val alias = stringPreferencesKey("accountAlias.${repaired.hostAccount}")
+            if (repaired.storageAlias != null) data[alias] = repaired.storageAlias
+            if (encoded == null || original.primary != repaired.primary || original.fallback != repaired.fallback) {
+                data[primary] = repaired.primary
+                data[fallback] = repaired.fallback
+                data[encryptedKey] = cipher.seal(repaired)
             }
+            data.remove(token)
+            result = repaired.copy(storageAlias = data[alias])
         }
-        val session = Session(p[primary] ?: return@withContext null, p[fallback].orEmpty(),
-            p[user] ?: return@withContext null, "")
-        val encoded = p[encryptedKey] ?: return@withContext null
-        session.copy(token = TokenCipher().open(session, encoded))
+        result
     }
 
     suspend fun save(s: Session?) = withContext(Dispatchers.IO) {

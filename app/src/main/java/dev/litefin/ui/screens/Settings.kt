@@ -42,14 +42,14 @@ private enum class Group(val title: String, val icon: ImageVector) {
 private fun Group.matches(query: String): Boolean {
     val options = when (this) {
         Group.Account -> "logout log out sign in fallback primary address connection tailscale"
-        Group.Look -> "theme accent color OLED charcoal dark rotation orientation browsing"
-        Group.Browse -> "watched progress badges poster grid columns continue watching next up hide"
-        Group.Video -> "heat temperature thermal battery stream quality transcoding fallback HEVC autoplay resume fit zoom fullscreen rotation orientation speed"
-        Group.Gestures -> "hold press speed 2x 2× buttons swipe skip double tap seek brightness volume animation hide time sensitivity"
+        Group.Look -> "theme accent color OLED charcoal dark rotation orientation browsing reduce motion animation logos"
+        Group.Browse -> "watched progress badges poster grid columns continue watching next up hide cinema hero size compact recent labels search suggestions pinned"
+        Group.Video -> "heat temperature thermal battery paused buffer stream quality transcoding fallback HEVC autoplay resume fit zoom fullscreen rotation orientation speed"
+        Group.Gestures -> "hold feedback vibration haptic dead zone press speed 2x 2× buttons swipe skip double tap seek brightness volume animation hide time sensitivity"
         Group.Audio -> "volume language sound"
         Group.Text -> "captions CC track language bold background outline size height yellow color"
         Group.Online -> "search provider automatic match language download translations captions"
-        Group.Storage -> "downloads folder sd card resolution size image data saver cache thumbnail poster"
+        Group.Storage -> "downloads folder sd card resolution size image data saver cache thumbnail poster group episodes offline frames"
     }
     return query.trim().split(" ").all { "$title $options".contains(it, ignoreCase = true) }
 }
@@ -57,7 +57,7 @@ private fun Group.matches(query: String): Boolean {
 @Composable
 private fun GroupIcon(group: Group) {
     val tint = MaterialTheme.colorScheme.onSurfaceVariant
-    Box(Modifier.size(38.dp).background(tint.copy(alpha = .06f), RoundedCornerShape(12.dp)), Alignment.Center) {
+    Box(Modifier.size(27.dp), Alignment.Center) {
         if (group == Group.Text) Text("CC", color = tint, fontWeight = FontWeight.Bold)
         else Icon(group.icon, null, Modifier.size(22.dp), tint = tint)
     }
@@ -65,13 +65,13 @@ private fun GroupIcon(group: Group) {
 
 @Composable
 private fun Block(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(vertical = 4.dp), content = content)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow).padding(vertical = 4.dp), content = content)
 }
 
 @Composable
 private fun Label(text: String) {
     Text(text, Modifier.padding(start = 4.dp, top = 18.dp, bottom = 9.dp),
-        color = accent, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+        color = muted, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
 }
 
 @Composable
@@ -119,42 +119,28 @@ fun SettingsHome(api: Jellyfin, model: SessionModel, open: (String) -> Unit, bac
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = muted)
                 }
             }
-            @Composable fun RowScope.Shortcut(group: Group, summary: String, tint: Color) {
-                Column(Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                    .clickable { open(group.name) }.padding(16.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Icon(group.icon, null, tint = tint)
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = muted)
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    Text(group.title, fontWeight = FontWeight.SemiBold)
-                    Text(summary, fontSize = 12.sp, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
             if (query.isNotBlank()) {
                 val matches = Group.entries.filter { it.matches(query) }
                 if (matches.isEmpty()) Notice("No settings found")
                 else Block { matches.forEach { Link(it, "") } }
                 return@content
             }
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Shortcut(Group.Look, "${if (p.oled) "OLED" else "Charcoal"} · ${p.accent.name}", accent)
-                Shortcut(Group.Video, "${p.quality.title} · ${p.speed}×", accent)
-            }
-            Label("Watching")
+            Block { Link(Group.Account, connectionStatus(api)) }
+            Label("Personalization")
             Block {
+                Link(Group.Look, "${if (p.oled) "OLED" else "Charcoal"} · ${p.accent.name}")
+                Link(Group.Browse, "${p.columns} posters per row · ${if (p.heroCount > 0) "Cinema" else "Classic"}")
                 Link(Group.Gestures, "${p.step}s skip · ${p.timeout}s timeout")
-                Link(Group.Audio, "${p.audio.label} · ${p.volume}% volume")
+            }
+            Label("Video & sound")
+            Block {
+                Link(Group.Video, "${if (p.adaptive) "Auto" else p.quality.title} · ${p.speed}×")
+                Link(Group.Audio, "${p.audio.label} · System volume")
                 Link(Group.Text, "${p.captions.label} · ${p.subtitle.label}")
                 Link(Group.Online, "${p.searchLanguage.label} · ${p.online.label}")
             }
-            Label("Library & device")
-            Block {
-                Link(Group.Browse, "${p.columns} posters per row · ${p.browsing.label}")
-                Link(Group.Storage, "${p.artwork.label} · Downloads and cache")
-                Link(Group.Account, api.base)
-            }
+            Label("Device")
+            Block { Link(Group.Storage, "${p.artwork.label} · Downloads and cache") }
             TextButton({ reset = true }, Modifier.align(Alignment.CenterHorizontally).padding(vertical = 12.dp)) {
                 Text("Restore default settings")
             }
@@ -218,7 +204,14 @@ fun SettingsPage(name: String, api: Jellyfin, model: SessionModel, back: () -> U
                     Label("Connected server")
                     Block {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            RowText("Current connection", api.base)
+                            val route by api.route.collectAsState()
+                            RowText(connectionStatus(api), route)
+                            val scope = rememberCoroutineScope()
+                            var checking by remember { mutableStateOf(false) }
+                            TextButton(enabled = !checking, onClick = {
+                                checking = true
+                                scope.launch { try { api.reconnect() } finally { checking = false } }
+                            }) { Text(if (checking) "Checking…" else "Check connection") }
                             RowText("Primary", model.saved?.primary.orEmpty())
                             RowText("Fallback", model.saved?.fallback?.ifBlank { "Not configured" }.orEmpty())
                         }
@@ -246,16 +239,32 @@ fun SettingsPage(name: String, api: Jellyfin, model: SessionModel, back: () -> U
                             }
                         }
                     }
+                    Label("Presentation")
+                    Block {
+                        Toggle("Title artwork", p.showLogos, "Use Jellyfin logos when available. Turn off for plain text.") { save(p.copy(showLogos = it)) }
+                        Toggle("Reduce motion", p.reduceMotion, "Skip page transitions, backdrop fades and player control animations.") { save(p.copy(reduceMotion = it)) }
+                    }
                     Label("Rotation")
                     Block { Pick("Browsing and after playback", p.browsing, Orientation.entries, { it.label }) {
                         save(p.copy(browsing = it)) } }
                 }
                 Group.Browse -> {
+                    Label("Cinema")
+                    Block {
+                        Pick("Featured titles", p.heroCount, (0..3).toList(), { when (it) {
+                            0 -> "Off · Classic rows"
+                            1 -> "1 title"
+                            else -> "$it titles"
+                        } }) { save(p.copy(heroCount = it)) }
+                        if (p.heroCount > 0) Toggle("Compact hero", p.heroCompact, "Leave more room for the rows below.") { save(p.copy(heroCompact = it)) }
+                        Toggle("Keep Home tabs pinned", p.librariesFirst) { save(p.copy(librariesFirst = it)) }
+                    }
                     Label("Home rows")
                     Block {
                         Toggle("Continue Watching", p.resumeRow) { save(p.copy(resumeRow = it)) }
                         Toggle("Next Up", p.nextRow) { save(p.copy(nextRow = it)) }
-                        Toggle("Libraries first", p.librariesFirst) { save(p.copy(librariesFirst = it)) }
+                        Toggle("Recently Added", p.showRecent) { save(p.copy(showRecent = it)) }
+                        Toggle("Compact rows", p.compactRows, "Fit one more title across each row.") { save(p.copy(compactRows = it)) }
                     }
                     Label("Artwork badges")
                     Block {
@@ -263,14 +272,21 @@ fun SettingsPage(name: String, api: Jellyfin, model: SessionModel, back: () -> U
                         Toggle("Watched checkmarks", p.showWatched) { save(p.copy(showWatched = it)) }
                     }
                     Label("Library and search")
-                    Block { Pick("Posters per row", p.columns, (2..6).toList(), { "$it columns" }) {
-                        save(p.copy(columns = it)) } }
+                    Block {
+                        Pick("Posters per row", p.columns, (2..6).toList(), { "$it columns" }) { save(p.copy(columns = it)) }
+                        Toggle("Labels under posters", p.posterLabels) { save(p.copy(posterLabels = it)) }
+                        Toggle("Suggestions in Search", p.searchSuggestions) { save(p.copy(searchSuggestions = it)) }
+                    }
                 }
                 Group.Video -> {
                     Label("Streaming")
                     Block {
-                        Pick("Starting quality", p.quality, Quality.entries,
-                            { if (it == Quality.Original) "Original · Direct play" else it.title }) { save(p.copy(quality = it)) }
+                        Pick<Quality?>("Starting quality", p.quality.takeUnless { p.adaptive }, listOf(null) + Quality.entries,
+                            { when (it) {
+                                null -> "Auto · Adapt to buffering"
+                                Quality.Original -> "Original · Direct play"
+                                else -> it.title
+                            } }) { save(p.copy(quality = it ?: Quality.Original, adaptive = it == null)) }
                         if (p.quality == Quality.Original) Toggle("Convert HEVC before playback", p.convertHevc,
                             "Start H.265 videos at 4 Mb/s in H.264. Requires server transcoding.") {
                             save(p.copy(convertHevc = it)) }
@@ -278,6 +294,8 @@ fun SettingsPage(name: String, api: Jellyfin, model: SessionModel, back: () -> U
                             "Use hardware video decoding. Jellyfin may convert unsupported video to H.264. Severe heat can lower quality to 720p.") {
                             save(p.copy(thermalLimit = it))
                         }
+                        Pick("Buffer while paused", p.pausedBuffer, listOf(55, 90, 120, 150, 180),
+                            { "Up to $it seconds" }) { save(p.copy(pausedBuffer = it)) }
                         Toggle("Automatic fallback", p.autoFallback, "Use 720p at 4 Mb/s for unsupported formats. Restore a working stream if a quality change fails.") {
                             save(p.copy(autoFallback = it)) }
                         Toggle("Resume saved progress", p.resume) { save(p.copy(resume = it)) }
@@ -294,6 +312,9 @@ fun SettingsPage(name: String, api: Jellyfin, model: SessionModel, back: () -> U
                 Group.Gestures -> {
                     Label("Vertical swipes")
                     Block {
+                        Pick("Top gesture exclusion", p.gestureInset, listOf(24, 44, 60, 80),
+                            { "$it dp reserved for Android" }) { save(p.copy(gestureInset = it)) }
+                        Toggle("Vibrate on speed hold", p.holdFeedback) { save(p.copy(holdFeedback = it)) }
                         Toggle("Swipe to adjust", p.sliders, "Slide up to increase or down to decrease. The indicator fades after release.") {
                             save(p.copy(sliders = it))
                         }
@@ -357,9 +378,8 @@ fun SettingsPage(name: String, api: Jellyfin, model: SessionModel, back: () -> U
                     Label("Playback defaults")
                     Block {
                         Pick("Preferred language", p.audio, Language.entries, { it.label }) { save(p.copy(audio = it)) }
-                        Pick("Player volume", p.volume, (0..100 step 10).toList(), { "$it%" }) { save(p.copy(volume = it)) }
                     }
-                    Text("Player volume leaves system volume unchanged.", Modifier.padding(12.dp), color = muted)
+                    Text("Swipe to adjust Android media volume for the active speaker or headphones.", Modifier.padding(12.dp), color = muted)
                 }
                 Group.Text -> {
                     Label("Preview")
@@ -375,7 +395,7 @@ fun SettingsPage(name: String, api: Jellyfin, model: SessionModel, back: () -> U
                     Label("Tracks")
                     Block {
                         Pick("Show subtitles", p.captions, Captions.entries, { it.label }) { save(p.copy(captions = it)) }
-                        Pick("Preferred language", p.subtitle, Language.entries, { it.label }) { save(p.copy(subtitle = it)) }
+                        Pick("Preferred language", p.subtitle, Language.entries, { it.label }) { save(p.copy(subtitle = it, captionItem = null, captionTrack = null, captionFormat = null, captionLanguage = null)) }
                     }
                     Label("Style")
                     Block {
@@ -390,6 +410,8 @@ fun SettingsPage(name: String, api: Jellyfin, model: SessionModel, back: () -> U
                 Group.Storage -> {
                     Label("Offline video")
                     Block {
+                        Toggle("Group episodes by show", p.groupDownloads) { save(p.copy(groupDownloads = it)) }
+                        Toggle("Generate local thumbnails", p.localFrames, "Turn off to avoid decoding frames from downloaded videos.") { save(p.copy(localFrames = it)) }
                         TextButton(downloads, Modifier.fillMaxWidth()) { Text("Downloads and save folder") }
                     }
                     Storage(p, ::save)
@@ -478,4 +500,11 @@ private fun DirectAccount(api: Jellyfin) {
             if (status.isNotEmpty()) Text(status)
         }
     }
+}
+
+@Composable
+private fun connectionStatus(api: Jellyfin): String {
+    val route by api.route.collectAsState()
+    val latency by api.probeMs.collectAsState()
+    return routeLabel(route) + (latency?.let { " · Last check $it ms" } ?: " · No response")
 }

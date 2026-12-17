@@ -2,9 +2,12 @@ package dev.litefin.ui.screens
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.*
@@ -18,24 +21,25 @@ internal fun lineIcon(name: String, lines: String) =
             strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
     }.build()
 
-private val cinema = lineIcon("Cinema", "M2 9 L21 5 L20 1 L1 5 Z M6 4 L9 7 M13 3 L16 6 M2 9 H22 V19 Q22 22 19 22 H5 Q2 22 2 19 Z M10 13 L15 15.5 L10 18 Z")
-private val series = lineIcon("Series", "M7 2 H17 M4 5 H20 M5 8 H19 Q22 8 22 11 V18 Q22 21 19 21 H5 Q2 21 2 18 V11 Q2 8 5 8 Z M10 12 L15 14.5 L10 17 Z")
-
 @Composable
-internal fun LibraryNav(libraries: List<Item>, open: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(16.dp, 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        libraries.sortedBy { it.CollectionType == "movies" }.forEach { item ->
-            val movie = (item.CollectionType ?: item.Name).contains("movie", true)
-            val color = if (movie) Color(0xffffa083) else accent
-            Row(Modifier.widthIn(min = ((androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 42) / 2).dp)
-                .background(Brush.horizontalGradient(listOf(color.copy(.24f),color.copy(.07f))), RoundedCornerShape(17.dp))
-                .clickable { open(item.Id) }.padding(14.dp, 15.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                Icon(if (movie) cinema else series, null, tint = color, modifier = Modifier.size(27.dp))
-                Spacer(Modifier.width(10.dp))
-                Text(item.Name, fontWeight = FontWeight.SemiBold)
+internal fun LibraryNav(libraries: List<Item>, current: String, select: (String) -> Unit) {
+    val width = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp / (libraries.size + 1)).coerceAtLeast(96)
+    Row(Modifier.fillMaxWidth().height(48.dp).horizontalScroll(rememberScrollState())) {
+        @Composable fun tab(id: String, label: String) {
+            val active = id == current
+            val tint = androidx.compose.animation.animateColorAsState(
+                if (active) Color.White else Color(0xFFBBB9C5), androidx.compose.animation.core.tween(155))
+            val line = androidx.compose.animation.core.animateFloatAsState(if (active) 1f else 0f,
+                androidx.compose.animation.core.tween(175))
+            Box(Modifier.width(width.dp).fillMaxHeight().selectable(active, role = Role.Tab) { select(id) },
+                contentAlignment = Alignment.Center) {
+                Text(label, fontWeight = FontWeight.SemiBold, color = tint.value, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 5.dp))
+                Box(Modifier.align(Alignment.BottomCenter).width(42.dp).height(3.dp)
+                    .graphicsLayer { scaleX = line.value }.clip(CircleShape).background(accent))
             }
         }
+        tab("", "Home")
+        libraries.forEach { tab(it.Id, it.Name) }
     }
 }

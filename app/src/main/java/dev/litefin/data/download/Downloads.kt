@@ -14,6 +14,7 @@ import dev.litefin.data.api.*
 import dev.litefin.data.prefs.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.*
 import kotlinx.serialization.json.Json
 import okhttp3.*
@@ -31,8 +32,31 @@ internal fun fileName(title: String, extension: String) =
     title.map { if (it in "/\\:*?\"<>|" || it.isISOControl()) '_' else it }.joinToString("")
         .trim(' ', '.').take(56).ifEmpty { "Video" } + "." + extension
 
+@Serializable
+data class PausedFile(val id: String, val title: String, val folder: String, val mode: DownloadMode,
+                      val options: Options, val bytes: Long, val total: Long, val validator: String)
+
+internal fun validRange(header: String?, offset: Long, total: Long): Boolean =
+    offset in 1 until total && header == "bytes $offset-${total - 1}/$total"
+
 class Downloads(private val context: Context, val account: String) {
     private val wm = WorkManager.getInstance(context)
+    private val limitKey = intPreferencesKey("limit.$account")
+    val limit = context.downloadStore.data.map { (it[limitKey] ?: 2).coerceIn(1, 8) }.distinctUntilChanged()
+    suspend fun setLimit(value: Int) { context.downloadStore.edit { it[limitKey] = value.coerceIn(1, 8) } }
+    private val pausePrefix = "paused.$account."
+    val paused = context.downloadStore.data.map { data ->
+        data.asMap().filterKeys { it.name.startsWith(pausePrefix) }.values.map { Json.decodeFromString<PausedFile>(it as String) }
+    }.distinctUntilChanged()
+    suspend fun discard(file: PausedFile) = withContext(Dispatchers.IO) {
+        val key = stringPreferencesKey("partial.$account.${file.id}")
+        context.downloadStore.edit {
+            it[key]?.let { uri -> check(Docs.deleteDocument(context.contentResolver, Uri.parse(uri))) }
+            it.remove(key)
+            it.remove(stringPreferencesKey(pausePrefix + file.id))
+        }
+    }
+    fun pause(job: WorkInfo) { DownloadBudget.pauses.add(job.id) }
     private val folderKey = stringPreferencesKey("folder.$account")
     private val prefix = "file.$account."
     private fun key(id: String) = stringPreferencesKey(prefix + id)
@@ -151,7 +175,11 @@ class DownloadWorker(private val ctx: Context, params: WorkerParameters) : Corou
     }
 
     private fun failure(message: String) = Result.failure(workDataOf("reason" to message, "options" to inputData.getString("options")))
-    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+    override suspend fun doWork(): Result = DownloadBudget.queue.withPermit {
+        try { transfer() } finally { DownloadBudget.pauses.remove(id) }
+    }
+
+    private suspend fun transfer(): Result = withContext(Dispatchers.IO) {
         val account = inputData.getString("account")!!
         val media = inputData.getString("item")!!
         val tree = Uri.parse(inputData.getString("folder"))
@@ -159,6 +187,7 @@ class DownloadWorker(private val ctx: Context, params: WorkerParameters) : Corou
         val store = SessionStore(ctx)
         val resolver = ctx.contentResolver
         val partialKey = stringPreferencesKey("partial.$account.$media")
+        val pauseKey = stringPreferencesKey("paused.$account.$media")
         var output: Uri? = null
         var complete = false
         val captions = mutableListOf<SavedText>()
@@ -177,11 +206,24 @@ class DownloadWorker(private val ctx: Context, params: WorkerParameters) : Corou
             val progress = if (convert) TransportProgress((item.RunTimeTicks ?: 0) / 10_000) else null
             val url = if (convert) api.convertedUrl(item, quality, java.util.UUID.randomUUID().toString(), audio?.Index)
                 else "${api.base}/Items/$media/Download"
+            val state = ctx.downloadStore.data.first()
+            val partial = state[partialKey]?.let(Uri::parse)
+            val resume = state[pauseKey]?.let { Json.decodeFromString<PausedFile>(it) }?.takeIf {
+                !convert && partial != null && it.folder == tree.toString() &&
+                    runCatching { resolver.openFileDescriptor(partial, "r")?.use { fd -> fd.statSize } }.getOrNull() == it.bytes
+            }
             val request = Request.Builder().url(url)
-                .header("Authorization", api.authorization).build()
+                .header("Authorization", api.authorization).apply {
+                    if (resume != null) {
+                        header("Range", "bytes=${resume.bytes}-")
+                        header("If-Range", resume.validator)
+                    }
+                }.build()
             client.newCall(request).execute().use { response ->
                 if (response.code == 403) return@withContext failure("Jellyfin denied download access")
-                if (response.code != 200) throw HttpError(response.code)
+                val append = resume != null && response.code == 206 &&
+                    validRange(response.header("Content-Range"), resume.bytes, resume.total)
+                if (!append && response.code != 200) throw HttpError(response.code)
                 val body = response.body ?: throw IOException()
                 if (body.contentType()?.subtype in listOf("html", "json", "xml")) throw IOException()
                 val ext = if (convert) "ts" else item.Container?.substringBefore(',')?.lowercase()?.takeIf { it.matches(Regex("[a-z0-9]{2,6}")) }
@@ -189,22 +231,29 @@ class DownloadWorker(private val ctx: Context, params: WorkerParameters) : Corou
                 val mime = if (convert) "video/mp2t" else MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "video/x-matroska"
                 val name = fileName(item.fileTitle(), ext)
                 val parent = Docs.buildDocumentUriUsingTree(tree, Docs.getTreeDocumentId(tree))
-                ctx.downloadStore.data.first()[partialKey]?.let {
-                    runCatching { Docs.deleteDocument(resolver, Uri.parse(it)) }
+                val uri = if (append) requireNotNull(partial) else {
+                    partial?.let { runCatching { Docs.deleteDocument(resolver, it) } }
+                    Docs.createDocument(resolver, parent, mime, name) ?: throw IOException()
                 }
-                val uri = Docs.createDocument(resolver, parent, mime, name) ?: throw IOException()
                 output = uri
-                ctx.downloadStore.edit { it[partialKey] = uri.toString() }
-                val total = body.contentLength()
-                var written = 0L
+                ctx.downloadStore.edit { it[partialKey] = uri.toString(); it.remove(pauseKey) }
+                val total = if (append) requireNotNull(resume).total else body.contentLength()
+                var written = if (append) requireNotNull(resume).bytes else 0L
+                val validator = response.header("ETag")?.takeUnless { it.startsWith("W/") } ?: response.header("Last-Modified")
+                val resumable = !convert && total > 0 && validator != null &&
+                    (append || response.header("Accept-Ranges").equals("bytes", true))
+                val start = android.os.SystemClock.elapsedRealtime()
+                val initial = written
+                var limit = catalog.limit.first()
                 var last = 0L
                 val buffer = ByteArray(128 * 1024)
                 val input = body.byteStream()
-                (resolver.openOutputStream(uri, "w") ?: throw IOException()).use { stream ->
+                (resolver.openOutputStream(uri, if (append) "wa" else "w") ?: throw IOException()).use { stream ->
                     while (true) {
                         ensureActive()
                         val count = input.read(buffer)
                         if (count == -1) break
+                        if (!convert) DownloadBudget.pace(count, limit)
                         progress?.accept(buffer, count)
                         stream.write(buffer, 0, count)
                         written += count
@@ -212,10 +261,30 @@ class DownloadWorker(private val ctx: Context, params: WorkerParameters) : Corou
                         if (now - last > 1000) {
                             last = now
                             val percent = progress?.percent ?: if (total > 0) (written * 100 / total).toInt() else -1
-                            setProgress(workDataOf("bytes" to written, "percent" to percent))
+                            limit = catalog.limit.first()
+                            val rate = if (now - start < 500) 0L else (written - initial) * 1000 / (now - start)
+                            val eta = when {
+                                rate <= 0 -> -1L
+                                total > 0 -> (total - written) / rate
+                                percent in 1..99 -> (now - start) * (100 - percent) / percent / 1000
+                                else -> -1L
+                            }
+                            setProgress(workDataOf("bytes" to written, "percent" to percent, "resumable" to resumable,
+                                "rate" to rate, "eta" to eta))
                             manager.notify(number, notification(item.fileTitle(), percent).notification)
                         }
+                        if (resumable && written < total && id in DownloadBudget.pauses) break
                     }
+                }
+                if (resumable && written < total && id in DownloadBudget.pauses) {
+                    withContext(NonCancellable) {
+                        ctx.downloadStore.edit {
+                            it[pauseKey] = Json.encodeToString(PausedFile(media, item.fileTitle(), tree.toString(),
+                                mode, options, written, total, requireNotNull(validator)))
+                        }
+                        complete = true
+                    }
+                    return@withContext Result.success()
                 }
                 if (written == 0L || (total >= 0 && written != total)) throw IOException()
                 if (progress?.complete == false) return@withContext failure("Conversion ended early. Check the Jellyfin server and retry.")

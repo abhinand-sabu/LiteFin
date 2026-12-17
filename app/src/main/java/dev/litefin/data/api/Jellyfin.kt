@@ -17,7 +17,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 @kotlinx.serialization.Serializable
-internal data class EpisodeStart(val id: String, val series: String, val season: Int?, val number: Int?, val time: Long) {
+internal data class EpisodeStart(val id: String, val series: String, val season: Int?, val number: Int?, val time: Long, val positionMs: Long = 0, val finished: Boolean = false) {
     fun precedes(candidate: Item): Boolean {
         if (candidate.Id == id) return false
         val nextSeason = candidate.ParentIndexNumber
@@ -51,38 +51,90 @@ private suspend fun Call.read() = suspendCancellableCoroutine<String> { result -
     })
 }
 
+// OkHttp accepts a dotted port as part of a DNS name. Only repair an
+// unambiguous IPv4:port typo, leaving DNS names, IPv6 and base paths intact.
+private val dottedPort = Regex("""(?i)^(https?://)((?:[0-9]{1,3}\.){3}[0-9]{1,3})\.([0-9]{1,5})(?=/|$)""")
+
+internal fun repairPort(input: String): String = dottedPort.replaceFirst(input, "$1$2:$3")
+
 fun normalize(input: String): String {
-    val url = input.trim().toHttpUrl()
+    val url = repairPort(input.trim()).toHttpUrl()
+    if (url.host.all { it.isDigit() || it == '.' }) {
+        val parts = url.host.split('.')
+        require(parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 && it.toInt().toString() == it })
+    }
     require(url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null)
     return url.toString().trimEnd('/')
 }
 
+private suspend fun serverId(base: String): String? = try {
+    val request = Request.Builder().url("$base/System/Info/Public").build()
+    json.decodeFromString<PublicInfo>(probe.newCall(request).read()).Id.takeIf { it.isNotBlank() }
+} catch (e: CancellationException) {
+    throw e
+} catch (_: IOException) {
+    null
+} catch (_: IllegalArgumentException) {
+    null
+}
+
 suspend fun connect(primary: String, fallback: String, device: String, session: Session? = null): Jellyfin {
     for (base in listOf(primary, fallback).filter { it.isNotBlank() }.distinct()) {
-        try {
-            val request = Request.Builder().url("$base/System/Info/Public").build()
-            if (json.decodeFromString<PublicInfo>(probe.newCall(request).read()).Id.isNotBlank())
-                return Jellyfin(base, device, session)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: IOException) {
-            continue
-        } catch (_: IllegalArgumentException) {
-            continue
-        }
+        val start = System.nanoTime()
+        val id = serverId(base) ?: continue
+        return Jellyfin(base, device, session, id).apply { probeMs.value = elapsedMs(start) }
     }
     throw IOException()
 }
 
-class Jellyfin(val base: String, private val device: String, private val session: Session?) {
+class Jellyfin(base: String, private val device: String, private val session: Session?,
+               internal val connectedId: String? = null) {
+    private val endpoint = kotlinx.coroutines.flow.MutableStateFlow(base)
+    internal val route: kotlinx.coroutines.flow.StateFlow<String> = endpoint
+    val base get() = endpoint.value
+    internal val probeMs = kotlinx.coroutines.flow.MutableStateFlow<Long?>(null)
+    private var lastRecovery = 0L
+    private val recovery = kotlinx.coroutines.sync.Mutex()
+    private val routing = kotlinx.coroutines.sync.Mutex()
+
+    internal suspend fun reconnect(): Boolean = routing.withLock {
+        val saved = session ?: return@withLock false
+        val expected = connectedId ?: return@withLock false
+        for (url in listOf(saved.primary, saved.fallback).distinct()) {
+            val start = System.nanoTime()
+            if (url.isNotBlank() && serverId(url) == expected) {
+                probeMs.value = elapsedMs(start)
+                endpoint.value = url
+                return@withLock true
+            }
+        }
+        probeMs.value = null
+        false
+    }
+
     private val uid get() = requireNotNull(session).user
     val authorization = """MediaBrowser Client="LiteFin", Device="Android", DeviceId="$device", Version="${dev.litefin.BuildConfig.VERSION_NAME}"""" +
         (session?.let { """, Token="${it.token}"""" } ?: "")
 
     private suspend fun request(path: String, body: String? = null): String {
-        val builder = Request.Builder().url("$base/$path").header("Authorization", authorization)
+        val origin = base
+        val builder = Request.Builder().url("$origin/$path").header("Authorization", authorization)
         if (body != null) builder.post(body.toRequestBody("application/json".toMediaType()))
-        return http.newCall(builder.build()).read()
+        return try {
+            http.newCall(builder.build()).read()
+        } catch (e: IOException) {
+            // Only replay reads. A delayed POST may already have reached the server.
+            if (body != null || e is HttpError || connectedId == null) throw e
+            currentCoroutineContext().ensureActive()
+            recovery.withLock {
+                if (origin == base && (lastRecovery == 0L || elapsedMs(lastRecovery) >= 5000)) {
+                    reconnect()
+                    lastRecovery = System.nanoTime()
+                }
+            }
+            if (origin == base) throw e
+            http.newCall(builder.url("$base/$path").build()).read()
+        }
     }
 
     suspend fun login(primary: String, fallback: String, username: String, password: String): Session {
@@ -116,32 +168,34 @@ class Jellyfin(val base: String, private val device: String, private val session
         }
         val libraries = async { items("Users/$uid/Views") }
         val marks = if (showResume) sync?.movies().orEmpty() else emptyList()
+        val local = if (showResume || showNext) sync?.episodes().orEmpty() else emptyList()
         val active = resume.await().distinctBy { it.Id }
             .map { row -> row.withBookmark(marks.find { it.id == row.Id }) }
             .filter { it.UserData == null || it.position > 0 }
             .map { if (it.UserData?.Played == true) it.copy(UserData = it.UserData.copy(Played = false)) else it }
-        val missing = marks.filterNot { mark -> active.any { it.Id == mark.id } }
+        val bookmarks = marks + local.filter { showResume && it.positionMs >= 10000 }
+            .map { MovieBookmark(it.id, it.positionMs, it.time) }
+        val missing = bookmarks.filterNot { mark -> active.any { it.Id == mark.id } }
         val recovered = if (missing.isEmpty()) emptyList() else {
             val rows = optionalItems("Users/$uid/Items?Ids=${missing.joinToString(",") { it.id }}&EnableUserData=true")
             missing.mapNotNull { mark ->
-                rows.find { it.Id == mark.id }?.withBookmark(mark)?.takeIf { it.position > 0 && it.UserData?.Played != true }
+                rows.find { it.Id == mark.id }?.withBookmark(mark)?.withEpisode(local)?.takeIf { it.position > 0 && it.UserData?.Played != true }
             }
         }
-        val resumeList = (recovered + active).take(12)
-        val resumeIds = resumeList.mapTo(hashSetOf()) { it.Id }
         val suggestions = next.await().distinctBy { it.Id }
         val starts = (active + history.await()).mapNotNull { item ->
             val series = item.SeriesId ?: return@mapNotNull null
             val time = item.UserData?.LastPlayedDate?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
             EpisodeStart(item.Id, series, item.ParentIndexNumber, item.IndexNumber, time ?: 0)
         }
-        val local = if (showNext) sync?.episodes().orEmpty() else emptyList()
-        val latest = (starts + local).sortedByDescending { it.time }.distinctBy { it.series }
+        val latest = (local + starts).sortedByDescending { it.time }.distinctBy { it.series }
+        val resumeList = mergeResume(recovered + active, local, latest)
+        val resumeIds = resumeList.mapTo(hashSetOf()) { it.Id }
         fun eligible(item: Item) = item.Id !in resumeIds && item.UserData?.Played != true &&
             latest.find { it.series == item.SeriesId }?.precedes(item) != false
         val valid = suggestions.filter(::eligible)
         // Bound extra requests, including when a server omits resumable shows altogether.
-        val relevant = (active.map { it.SeriesId } + suggestions.map { it.SeriesId } + local.firstOrNull()?.series).toSet()
+        val relevant = (resumeList.map { it.SeriesId } + suggestions.map { it.SeriesId } + local.firstOrNull()?.series).toSet()
         val replacements = if (!showNext) emptyList() else latest.filter { start ->
             start.series in relevant && valid.none { it.SeriesId == start.series }
         }.take(3).map { start ->
@@ -171,7 +225,8 @@ class Jellyfin(val base: String, private val device: String, private val session
     suspend fun detail(id: String): Item {
         withTimeoutOrNull(1500) { pendingStop?.await() }
         val item = json.decodeFromString<Item>(request("Users/$uid/Items/$id"))
-        return item.withBookmark(sync?.movies()?.find { it.id == id })
+        return if (item.Type == "Episode") item.withEpisode(sync?.episodes().orEmpty())
+            else item.withBookmark(sync?.movies()?.find { it.id == id })
     }
     suspend fun title(id: String): TitleDetails {
         withTimeoutOrNull(1500) { pendingStop?.await() }
@@ -187,8 +242,10 @@ class Jellyfin(val base: String, private val device: String, private val session
     }
 
     suspend fun seasons(id: String) = items("Shows/$id/Seasons?UserId=$uid")
-    suspend fun episodes(id: String, season: String) =
-        items("Shows/$id/Episodes?SeasonId=$season&UserId=$uid&EnableUserData=true")
+    suspend fun episodes(id: String, season: String): List<Item> {
+        val local = sync?.episodes().orEmpty()
+        return items("Shows/$id/Episodes?SeasonId=$season&UserId=$uid&EnableUserData=true").map { it.withEpisode(local) }
+    }
 
     suspend fun next(item: Item, list: List<Item>): Item? {
         val series = item.SeriesId ?: return null
@@ -328,3 +385,37 @@ class Jellyfin(val base: String, private val device: String, private val session
 
     fun close() { reports.close() }
 }
+
+private fun elapsedMs(start: Long) = ((System.nanoTime() - start) / 1_000_000).coerceAtLeast(1)
+
+internal fun routeLabel(url: String): String {
+    val host = url.toHttpUrl().host
+    val ip = host.split('.').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 4 }
+    return when {
+        host.endsWith(".ts.net") || host.startsWith("fd7a:115c:a1e0:") ||
+            (ip != null && ip[0] == 100 && ip[1] in 64..127) -> "Tailscale"
+        host.endsWith(".local") || host == "localhost" || (ip != null &&
+            (ip[0] == 10 || ip[0] == 127 || ip[0] == 192 && ip[1] == 168 ||
+                ip[0] == 172 && ip[1] in 16..31)) -> "LAN"
+        else -> "Server"
+    }
+}
+
+internal fun Item.withEpisode(local: List<EpisodeStart>): Item {
+    val mark = local.find { it.id == Id && it.series == SeriesId } ?: return this
+    if (Type != "Episode" || !shouldReplay(mark.time, UserData?.LastPlayedDate)) return this
+    if (mark.finished) return copy(UserData = (UserData ?: UserData()).copy(PlaybackPositionTicks = 0, Played = true))
+    if (mark.positionMs < 10000) return this
+    return copy(UserData = (UserData ?: UserData()).copy(PlaybackPositionTicks = mark.positionMs * 10000, Played = false))
+}
+
+internal fun mergeResume(rows: List<Item>, local: List<EpisodeStart>, latest: List<EpisodeStart>): List<Item> =
+    rows.map { it.withEpisode(local) }.filter { row ->
+        val current = latest.find { it.series == row.SeriesId }
+        if (row.UserData?.Played == true && row.position == 0L) return@filter false
+        current == null || current.id == row.Id ||
+            (rows.none { it.Id == current.id } && !current.finished)
+    }.sortedByDescending { row ->
+        maxOf(local.find { it.id == row.Id }?.time ?: 0L,
+            row.UserData?.LastPlayedDate?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0L)
+    }.distinctBy { it.SeriesId ?: it.Id }.take(12)

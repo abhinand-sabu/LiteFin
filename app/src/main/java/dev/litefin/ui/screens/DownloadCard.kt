@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -31,8 +32,9 @@ internal fun DownloadCard(api: Jellyfin, file: Download, play: () -> Unit, remov
     val context = LocalContext.current
     val item = file.item
     val key = file.uri + file.bytes
-    val frame by produceState(frames.get(key), key) {
-        if (value == null) value = withContext(frameDispatcher) {
+    val extract = dev.litefin.data.prefs.LocalPreferences.current.localFrames
+    val frame by produceState(frames.get(key), key, extract) {
+        if (extract && value == null) value = withContext(frameDispatcher) {
             ensureActive()
             runCatching {
                 val reader = MediaMetadataRetriever()
@@ -44,11 +46,12 @@ internal fun DownloadCard(api: Jellyfin, file: Download, play: () -> Unit, remov
             }.getOrNull()
         }
     }
-    Row(Modifier.fillMaxWidth().padding(vertical = 9.dp).clickable(onClickLabel = "Play offline", onClick = play),
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClickLabel = "Play offline", onClick = play)
+        .padding(vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(112.dp).aspectRatio(1.78f).clip(RoundedCornerShape(10.dp))
+        Box(Modifier.fillMaxWidth(.34f).aspectRatio(1.78f).clip(RoundedCornerShape(10.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-            frame?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            frame?.takeIf { extract }?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                 ?: if (!item.Id.startsWith("local-")) Artwork(api, item, Modifier.fillMaxSize(), badges = false) else Unit
             Icon(Icons.Default.PlayArrow, "Play offline", Modifier.background(Color.Black.copy(.56f),
                 RoundedCornerShape(50)).padding(4.dp), tint = Color.White)
@@ -64,7 +67,9 @@ internal fun DownloadCard(api: Jellyfin, file: Download, play: () -> Unit, remov
                 file.audioLabel, file.subtitles.size.takeIf { it > 0 }?.let { "CC ×$it" }).joinToString(" · "),
                 color = accent, fontSize = 12.sp)
             if (file.missing > 0) Text("${file.missing} unavailable subtitles", color = MaterialTheme.colorScheme.error)
-            TextButton(remove, contentPadding = PaddingValues(0.dp)) { Text("Remove") }
+        }
+        IconButton(onClick = remove) {
+            Icon(Icons.Default.Delete, "Remove ${item.Name}", Modifier.size(19.dp), tint = muted)
         }
     }
     HorizontalDivider(color = muted.copy(.15f))

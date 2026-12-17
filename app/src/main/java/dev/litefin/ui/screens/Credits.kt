@@ -35,7 +35,7 @@ private fun String?.dateLabel(): String? = this?.take(10)?.let {
 private fun Synopsis(text: String, lines: Int) {
     var expanded by rememberSaveable(text.take(32)) { mutableStateOf(false) }
     var clipped by remember { mutableStateOf(false) }
-    Column(Modifier.animateContentSize().padding(vertical = 10.dp)) {
+    Column(Modifier.animateContentSize(androidx.compose.animation.core.tween(180)).padding(vertical = 10.dp)) {
         Text(text, color = muted, lineHeight = 21.sp, fontSize = 14.sp,
             maxLines = if (expanded) Int.MAX_VALUE else lines, overflow = TextOverflow.Ellipsis,
             onTextLayout = { if (!expanded) clipped = it.hasVisualOverflow })
@@ -115,9 +115,9 @@ internal fun Credits(api: Jellyfin, title: TitleDetails, details: (Item) -> Unit
     if (people.isNotEmpty()) {
         Text("Cast & crew", Modifier.padding(16.dp, 12.dp),
             fontWeight = FontWeight.Bold, fontSize = 18.sp)
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(overscrollEffect = null, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(people) { credit ->
-                Column(Modifier.width(94.dp).clip(RoundedCornerShape(12.dp))
+                Column(Modifier.width(94.dp)
                     .clickable(enabled = !credit.Id.isNullOrBlank()) { selected = credit },
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Portrait(api, credit, 70.dp)
@@ -222,17 +222,18 @@ internal fun EpisodeSkeleton() {
 @Composable
 internal fun DetailSkeleton(kind: String) {
     Column(Modifier.verticalScroll(rememberScrollState())) {
-        Placeholder(Modifier.fillMaxWidth().aspectRatio(1.78f), 10.dp)
+        Placeholder(Modifier.fillMaxWidth().heightIn(max = 372.dp).aspectRatio(1.28f), 0.dp)
         Column(Modifier.padding(16.dp, 10.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             if (kind == "Episode") Placeholder(Modifier.fillMaxWidth(.45f).height(16.dp))
-            Placeholder(Modifier.fillMaxWidth(.72f).height(32.dp))
             Placeholder(Modifier.fillMaxWidth(.58f).height(15.dp))
             Placeholder(Modifier.fillMaxWidth(.4f).height(15.dp))
             repeat(3) { Placeholder(Modifier.fillMaxWidth(if (it == 2) .65f else 1f).height(13.dp)) }
-            if (kind != "Series") {
-                Placeholder(Modifier.fillMaxWidth().height(52.dp), 26.dp)
-                Placeholder(Modifier.fillMaxWidth().height(42.dp), 22.dp)
-            }
+            Placeholder(Modifier.fillMaxWidth().height(50.dp), 14.dp)
+        }
+        if (kind == "Series") {
+            Placeholder(Modifier.padding(16.dp).width(100.dp).height(36.dp))
+            EpisodeSkeleton()
+            return@Column
         }
         Text("Cast & crew", Modifier.padding(16.dp, 12.dp), fontWeight = FontWeight.Bold, fontSize = 18.sp)
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -244,10 +245,6 @@ internal fun DetailSkeleton(kind: String) {
                     Placeholder(Modifier.width(52.dp).height(11.dp))
                 }
             }
-        }
-        if (kind == "Series") {
-            Placeholder(Modifier.padding(16.dp).width(100.dp).height(36.dp))
-            EpisodeSkeleton()
         }
     }
 }
